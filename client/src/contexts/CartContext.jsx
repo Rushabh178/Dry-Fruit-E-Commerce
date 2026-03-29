@@ -1,0 +1,137 @@
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+
+const CART_STORAGE_KEY = 'ng_cart_items';
+const CartContext = createContext(null);
+
+function parseStoredCartItems() {
+  try {
+    const rawValue = localStorage.getItem(CART_STORAGE_KEY);
+    if (!rawValue) {
+      return [];
+    }
+
+    const parsed = JSON.parse(rawValue);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+function normalizePrice(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const parsed = Number(value.replace(/[^0-9.]/g, ''));
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+
+  return 0;
+}
+
+function normalizeItem(product, quantity) {
+  const fallbackId = String(product?.name || '').toLowerCase().replace(/\s+/g, '-');
+
+  return {
+    id: product?.id || fallbackId || `item-${Date.now()}`,
+    name: product?.name || 'Premium Product',
+    note: product?.weight || product?.category || 'Curated selection',
+    image: product?.image || '',
+    price: normalizePrice(product?.price),
+    quantity: Math.max(1, Math.min(20, Number(quantity) || 1))
+  };
+}
+
+export function CartProvider({ children }) {
+  const [items, setItems] = useState([]);
+
+  useEffect(() => {
+    setItems(parseStoredCartItems());
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
+  }, [items]);
+
+  const addToCart = (product, quantity = 1) => {
+    const nextItem = normalizeItem(product, quantity);
+
+    setItems((current) => {
+      const existingIndex = current.findIndex((item) => item.id === nextItem.id);
+      if (existingIndex === -1) {
+        return [nextItem, ...current];
+      }
+
+      return current.map((item, index) => {
+        if (index !== existingIndex) {
+          return item;
+        }
+
+        return {
+          ...item,
+          quantity: Math.max(1, Math.min(20, item.quantity + nextItem.quantity))
+        };
+      });
+    });
+  };
+
+  const updateQuantity = (itemId, nextQuantity) => {
+    setItems((current) =>
+      current.map((item) => {
+        if (item.id !== itemId) {
+          return item;
+        }
+
+        return {
+          ...item,
+          quantity: Math.max(1, Math.min(20, Number(nextQuantity) || 1))
+        };
+      })
+    );
+  };
+
+  const removeFromCart = (itemId) => {
+    setItems((current) => current.filter((item) => item.id !== itemId));
+  };
+
+  const clearCart = () => {
+    setItems([]);
+  };
+
+  const itemCount = useMemo(
+    () => items.reduce((total, item) => total + item.quantity, 0),
+    [items]
+  );
+
+  const subtotal = useMemo(
+    () => items.reduce((total, item) => total + item.price * item.quantity, 0),
+    [items]
+  );
+
+  const value = useMemo(
+    () => ({
+      items,
+      itemCount,
+      subtotal,
+      addToCart,
+      updateQuantity,
+      removeFromCart,
+      clearCart
+    }),
+    [items, itemCount, subtotal]
+  );
+
+  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
+}
+
+export function useCart() {
+  const context = useContext(CartContext);
+  if (!context) {
+    throw new Error('useCart must be used within CartProvider.');
+  }
+
+  return context;
+}

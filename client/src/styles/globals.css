@@ -1,0 +1,176 @@
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --cream: #f7f0e3;
+  --warm-brown: #6f4724;
+  --gold-accent: #ddb886;
+  --soft-white: #fffdf8;
+  --dark-premium-text: #2f1d0f;
+  --surface-soft: var(--cream);
+  --ink: var(--dark-premium-text);
+  --brand-ink: var(--warm-brown);
+  --champagne: var(--gold-accent);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: 'Manrope', sans-serif;
+  background: radial-gradient(circle at 10% 0%, var(--soft-white) 0%, #f2e4cb 48%, #e7cfab 100%);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  position: relative;
+  overflow-x: hidden;
+}
+
+body::before,
+body::after {
+  content: '';
+  position: fixed;
+  pointer-events: none;
+  z-index: -1;
+  border-radius: 9999px;
+  filter: blur(52px);
+  opacity: 0.35;
+}
+
+body::before {
+  width: 20rem;
+  height: 20rem;
+  top: -6rem;
+  right: -6rem;
+  background: var(--gold-accent);
+}
+
+body::after {
+  width: 18rem;
+  height: 18rem;
+  bottom: -4rem;
+  left: -4rem;
+  background: #cfb08a;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: 'Cormorant Garamond', serif;
+}
+
+p {
+  line-height: 1.65;
+}
+
+.category-slider {
+  scrollbar-width: none;
+}
+
+.category-slider::-webkit-scrollbar {
+  display: none;
+}
+
+.premium-shell {
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.9), rgba(247, 240, 227, 0.84));
+  box-shadow: 0 24px 52px rgba(47, 29, 15, 0.14);
+  backdrop-filter: blur(10px);
+}
+
+.premium-chip {
+  border-radius: 9999px;
+  border: 1px solid rgba(111, 71, 36, 0.25);
+  background: rgba(255, 253, 248, 0.86);
+  color: var(--brand-ink);
+}
+
+.luxury-grid {
+  background-image: linear-gradient(rgba(111, 71, 36, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(111, 71, 36, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-position: center;
+}
+
+:focus-visible {
+  outline: 2px solid var(--warm-brown);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  border-radius: 9999px;
+  background: var(--soft-white);
+  border: 1px solid var(--gold-accent);
+  color: var(--dark-premium-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  padding: 0.5rem 0.9rem;
+}
+
+.skip-link:focus {
+  left: 0.75rem;
+  top: 0.75rem;
+
+/* ─── Skeleton shimmer ─── */
+@keyframes shimmer {
+  0% {
+    background-position: -200% center;
+  }
+  100% {
+    background-position: 200% center;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f0e8dc 0%, #faf4ec 50%, #f0e8dc 100%);
+  background-size: 200% auto;
+  animation: shimmer 1.6s linear infinite;
+}
+
+/* Accessible hide-from-view utility (Tailwind includes .sr-only but this ensures it lands in the CSS) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+}
+
+@media (max-width: 640px) {
+  main {
+    padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

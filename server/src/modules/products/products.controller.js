@@ -1,0 +1,32 @@
+import { createApiResponse } from '../../utils/apiResponse.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import productsService from './products.service.js';
+
+export const getProductsStatus = asyncHandler(async (_req, res) => {
+  return res.status(200).json(createApiResponse({ message: 'Products module initialized (MVC).' }));
+});
+
+export const listProducts = asyncHandler(async (_req, res) => {
+  const data = await productsService.list();
+  return res.status(200).json(createApiResponse({ message: 'Products fetched successfully.', data }));
+});
+
+export const getProductById = asyncHandler(async (req, res) => {
+  const data = await productsService.getById(req.params.productId);
+  return res.status(200).json(createApiResponse({ message: 'Product fetched successfully.', data }));
+});
+
+export const createProduct = asyncHandler(async (req, res) => {
+  const data = await productsService.create(req.body);
+  return res.status(201).json(createApiResponse({ message: 'Product created successfully.', data }));
+});
+
+export const updateProduct = asyncHandler(async (req, res) => {
+  const data = await productsService.update(req.params.productId, req.body);
+  return res.status(200).json(createApiResponse({ message: 'Product updated successfully.', data }));
+});
+
+export const deleteProduct = asyncHandler(async (req, res) => {
+  const data = await productsService.remove(req.params.productId);
+  return res.status(200).json(createApiResponse({ message: 'Product deleted successfully.', data }));
+});

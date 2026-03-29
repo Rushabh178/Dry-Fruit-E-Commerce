@@ -1,0 +1,27 @@
+import { Router } from 'express';
+import adminRoutes from '../../modules/admin/admin.routes.js';
+import authRoutes from '../../modules/auth/auth.routes.js';
+import couponsRoutes from '../../modules/coupons/coupons.routes.js';
+import ordersRoutes from '../../modules/orders/orders.routes.js';
+import paymentsRoutes from '../../modules/payments/payments.routes.js';
+import productsRoutes from '../../modules/products/products.routes.js';
+import usersRoutes from '../../modules/users/users.routes.js';
+
+const v1Router = Router();
+
+v1Router.get('/status', (_req, res) => {
+  res.status(200).json({
+    api: 'v1',
+    status: 'ready'
+  });
+});
+
+v1Router.use('/auth', authRoutes);
+v1Router.use('/products', productsRoutes);
+v1Router.use('/coupons', couponsRoutes);
+v1Router.use('/orders', ordersRoutes);
+v1Router.use('/payments', paymentsRoutes);
+v1Router.use('/users', usersRoutes);
+v1Router.use('/admin', adminRoutes);
+
+export default v1Router;

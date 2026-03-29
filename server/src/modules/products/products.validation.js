@@ -1,0 +1,89 @@
+const requiredCreateFields = [
+  'name',
+  'price',
+  'discount',
+  'stock',
+  'image',
+  'category',
+  'description',
+  'rating',
+  'reviewsCount',
+  'featured'
+];
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validatePayload(payload, { partial = false } = {}) {
+  const errors = [];
+
+  if (!partial) {
+    for (const field of requiredCreateFields) {
+      if (payload[field] === undefined || payload[field] === null || payload[field] === '') {
+        errors.push(`${field} is required.`);
+      }
+    }
+  }
+
+  if (payload.name !== undefined && !isNonEmptyString(payload.name)) {
+    errors.push('name must be a non-empty string.');
+  }
+
+  if (payload.category !== undefined && !isNonEmptyString(payload.category)) {
+    errors.push('category must be a non-empty string.');
+  }
+
+  if (payload.description !== undefined && !isNonEmptyString(payload.description)) {
+    errors.push('description must be a non-empty string.');
+  }
+
+  if (payload.image !== undefined && !isNonEmptyString(payload.image)) {
+    errors.push('image must be a non-empty string.');
+  }
+
+  if (payload.price !== undefined && (!Number.isFinite(Number(payload.price)) || Number(payload.price) < 0)) {
+    errors.push('price must be a number greater than or equal to 0.');
+  }
+
+  if (payload.discount !== undefined && (!Number.isFinite(Number(payload.discount)) || Number(payload.discount) < 0 || Number(payload.discount) > 100)) {
+    errors.push('discount must be a number between 0 and 100.');
+  }
+
+  if (payload.stock !== undefined && (!Number.isFinite(Number(payload.stock)) || Number(payload.stock) < 0)) {
+    errors.push('stock must be a number greater than or equal to 0.');
+  }
+
+  if (payload.rating !== undefined && (!Number.isFinite(Number(payload.rating)) || Number(payload.rating) < 0 || Number(payload.rating) > 5)) {
+    errors.push('rating must be a number between 0 and 5.');
+  }
+
+  if (payload.reviewsCount !== undefined && (!Number.isInteger(Number(payload.reviewsCount)) || Number(payload.reviewsCount) < 0)) {
+    errors.push('reviewsCount must be an integer greater than or equal to 0.');
+  }
+
+  if (payload.featured !== undefined && typeof payload.featured !== 'boolean') {
+    errors.push('featured must be a boolean.');
+  }
+
+  return errors;
+}
+
+function createValidator({ partial }) {
+  return (req, _res, next) => {
+    const errors = validatePayload(req.body || {}, { partial });
+    if (errors.length > 0) {
+      const error = new Error('Product validation failed.');
+      error.statusCode = 400;
+      error.details = errors;
+      return next(error);
+    }
+
+    return next();
+  };
+}
+
+export const productsValidation = {
+  create: [createValidator({ partial: false })],
+  update: [createValidator({ partial: true })]
+};
