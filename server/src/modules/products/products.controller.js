@@ -17,16 +17,26 @@ export const getProductById = asyncHandler(async (req, res) => {
 });
 
 export const createProduct = asyncHandler(async (req, res) => {
-  const data = await productsService.create(req.body);
+  const data = await productsService.create(req.body, req.file);
   return res.status(201).json(createApiResponse({ message: 'Product created successfully.', data }));
 });
 
 export const updateProduct = asyncHandler(async (req, res) => {
-  const data = await productsService.update(req.params.productId, req.body);
+  const data = await productsService.update(req.params.productId, req.body, req.file);
   return res.status(200).json(createApiResponse({ message: 'Product updated successfully.', data }));
 });
 
 export const deleteProduct = asyncHandler(async (req, res) => {
   const data = await productsService.remove(req.params.productId);
   return res.status(200).json(createApiResponse({ message: 'Product deleted successfully.', data }));
+});
+
+export const listProductReviews = asyncHandler(async (req, res) => {
+  const data = await productsService.listReviews(req.params.productId);
+  return res.status(200).json(createApiResponse({ message: 'Product reviews fetched successfully.', data }));
+});
+
+export const upsertProductReview = asyncHandler(async (req, res) => {
+  const data = await productsService.upsertReview(req.params.productId, req.user, req.body);
+  return res.status(200).json(createApiResponse({ message: 'Review saved successfully.', data }));
 });

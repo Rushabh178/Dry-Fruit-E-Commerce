@@ -2,12 +2,16 @@ import { motion } from 'framer-motion';
 import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import CartDrawer from '../components/navigation/CartDrawer.jsx';
+import { useAuth } from '../contexts/AuthContext.jsx';
 import { useCart } from '../contexts/CartContext.jsx';
+import { useWishlist } from '../contexts/WishlistContext.jsx';
 import { gradientSurfaces, uiTheme } from '../theme/uiTheme.js';
 
 function MainLayout() {
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const { isAuthenticated } = useAuth();
   const { itemCount } = useCart();
+  const { itemCount: wishlistCount } = useWishlist();
 
   const navLinkClass = ({ isActive }) =>
     `rounded-full px-3 py-2 text-sm font-medium transition ${
@@ -48,9 +52,14 @@ function MainLayout() {
             </NavLink>
             <NavLink to="/wishlist" className={navLinkClass}>
               Wishlist
+              {wishlistCount > 0 ? (
+                <span className="ml-2 inline-flex min-w-5 items-center justify-center rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                  {wishlistCount}
+                </span>
+              ) : null}
             </NavLink>
-            <NavLink to="/login" className={navLinkClass}>
-              Login
+            <NavLink to={isAuthenticated ? '/account' : '/login'} className={navLinkClass}>
+              {isAuthenticated ? 'Account' : 'Login'}
             </NavLink>
           </nav>
         </div>
@@ -90,9 +99,14 @@ function MainLayout() {
           </NavLink>
           <NavLink to="/wishlist" className={mobileLinkClass}>
             Wish
+            {wishlistCount > 0 ? (
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                {wishlistCount}
+              </span>
+            ) : null}
           </NavLink>
-          <NavLink to="/login" className={mobileLinkClass}>
-            Login
+          <NavLink to={isAuthenticated ? '/account' : '/login'} className={mobileLinkClass}>
+            {isAuthenticated ? 'Account' : 'Login'}
           </NavLink>
         </div>
       </nav>

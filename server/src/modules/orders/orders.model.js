@@ -1,5 +1,23 @@
 import mongoose from 'mongoose';
 
+export const ORDER_STATUSES = [
+  'Placed',
+  'Confirmed',
+  'Packed',
+  'Shipped',
+  'Out for Delivery',
+  'Delivered',
+  'Cancelled'
+];
+
+const trackingEventSchema = new mongoose.Schema(
+  {
+    status: { type: String, enum: ORDER_STATUSES, required: true },
+    time: { type: Date, required: true, default: Date.now }
+  },
+  { _id: false }
+);
+
 const orderItemSchema = new mongoose.Schema(
   {
     productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
@@ -9,19 +27,45 @@ const orderItemSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const shippingAddressSchema = new mongoose.Schema(
+  {
+    fullName: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true },
+    pincode: { type: String, required: true, trim: true },
+    city: { type: String, required: true, trim: true },
+    state: { type: String, required: true, trim: true },
+    street: { type: String, required: true, trim: true },
+    landmark: { type: String, default: '', trim: true },
+    type: { type: String, enum: ['home', 'office', 'other'], default: 'home' }
+  },
+  { _id: false }
+);
+
 const orderSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     items: { type: [orderItemSchema], default: [] },
     total: { type: Number, required: true, min: 0 },
-    status: {
-      type: String,
-      enum: ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled'],
-      default: 'pending'
-    }
+    shippingAddress: { type: shippingAddressSchema, required: true },
+    paymentPending: { type: Boolean, default: false },
+    stockReservedUntil: { type: Date, default: null },
+    orderStatus: { type: String, enum: ORDER_STATUSES, default: 'Placed', required: true },
+    trackingHistory: { type: [trackingEventSchema], default: [] }
   },
   { timestamps: true }
 );
+
+orderSchema.pre('save', function ensurePlacedTracking(next) {
+  if (this.trackingHistory.length === 0) {
+    this.trackingHistory = [{ status: 'Placed', time: new Date() }];
+  }
+
+  if (!this.orderStatus) {
+    this.orderStatus = this.trackingHistory[this.trackingHistory.length - 1].status;
+  }
+
+  return next();
+});
 
 const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);
 

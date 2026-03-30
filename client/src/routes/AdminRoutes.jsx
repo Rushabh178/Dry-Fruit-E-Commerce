@@ -1,5 +1,4 @@
 import { lazy } from 'react';
-import { Route } from 'react-router-dom';
 import AdminLayout from '../layouts/AdminLayout.jsx';
 import ProtectedAdminRoute from '../components/routes/ProtectedAdminRoute.jsx';
 
@@ -9,20 +8,23 @@ const AdminLoginPage = lazy(() => import('../pages/admin/AdminLogin.jsx'));
 const AdminOrdersPage = lazy(() => import('../pages/admin/Orders.jsx'));
 const AdminProductsPage = lazy(() => import('../pages/admin/Products.jsx'));
 
-function AdminRoutes({ wrap }) {
-  return (
-    <>
-      <Route path="secure-admin-login" element={wrap(<AdminLoginPage />)} />
-      <Route element={<ProtectedAdminRoute />}>
-        <Route path="admin" element={<AdminLayout />}>
-          <Route path="dashboard" element={wrap(<AdminDashboardPage />)} />
-          <Route path="orders" element={wrap(<AdminOrdersPage />)} />
-          <Route path="products" element={wrap(<AdminProductsPage />)} />
-          <Route path="customers" element={wrap(<AdminCustomersPage />)} />
-        </Route>
-      </Route>
-    </>
-  );
+export function createAdminRoutes(wrap) {
+  return [
+    { path: 'secure-admin-login', element: wrap(<AdminLoginPage />) },
+    {
+      element: <ProtectedAdminRoute />,
+      children: [
+        {
+          path: 'admin',
+          element: <AdminLayout />,
+          children: [
+            { path: 'dashboard', element: wrap(<AdminDashboardPage />) },
+            { path: 'orders', element: wrap(<AdminOrdersPage />) },
+            { path: 'products', element: wrap(<AdminProductsPage />) },
+            { path: 'customers', element: wrap(<AdminCustomersPage />) }
+          ]
+        }
+      ]
+    }
+  ];
 }
-
-export default AdminRoutes;

@@ -3,7 +3,7 @@ function badRequest(res, message) {
 }
 
 function validateCreateIntent(req, res, next) {
-  const { amount, currency } = req.body;
+  const { amount, currency, items, deliveryFee, couponCode, address } = req.body;
 
   if (amount === undefined || amount === null || amount === '') {
     return badRequest(res, 'amount is required.');
@@ -15,12 +15,49 @@ function validateCreateIntent(req, res, next) {
   if (currency && typeof currency !== 'string') {
     return badRequest(res, 'currency must be a string.');
   }
+  if (!Array.isArray(items) || items.length === 0) {
+    return badRequest(res, 'items must be a non-empty array.');
+  }
+  for (const item of items) {
+    if (!item?.productId || typeof item.productId !== 'string') {
+      return badRequest(res, 'each item must include productId.');
+    }
+    const qty = Number(item.quantity);
+    if (!Number.isInteger(qty) || qty < 1) {
+      return badRequest(res, 'each item quantity must be an integer greater than 0.');
+    }
+  }
+  if (deliveryFee !== undefined) {
+    const parsedDelivery = Number(deliveryFee);
+    if (!Number.isFinite(parsedDelivery) || parsedDelivery < 0) {
+      return badRequest(res, 'deliveryFee must be a non-negative number.');
+    }
+  }
+  if (couponCode !== undefined && typeof couponCode !== 'string') {
+    return badRequest(res, 'couponCode must be a string.');
+  }
+  if (!address || typeof address !== 'object' || Array.isArray(address)) {
+    return badRequest(res, 'address is required.');
+  }
+
+  const requiredAddressFields = ['fullName', 'phone', 'pincode', 'city', 'state', 'street'];
+  for (const field of requiredAddressFields) {
+    if (!address[field] || typeof address[field] !== 'string' || !address[field].trim()) {
+      return badRequest(res, `address.${field} is required.`);
+    }
+  }
+  if (address.landmark !== undefined && typeof address.landmark !== 'string') {
+    return badRequest(res, 'address.landmark must be a string.');
+  }
+  if (address.type !== undefined && !['home', 'office', 'other', 'work'].includes(String(address.type).trim().toLowerCase())) {
+    return badRequest(res, 'address.type must be one of home, office, or other.');
+  }
 
   next();
 }
 
 function validateVerify(req, res, next) {
-  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+  const { razorpay_order_id, razorpay_payment_id, razorpay_signature, couponCode } = req.body;
 
   if (!razorpay_order_id || typeof razorpay_order_id !== 'string') {
     return badRequest(res, 'razorpay_order_id is required.');
@@ -30,6 +67,9 @@ function validateVerify(req, res, next) {
   }
   if (!razorpay_signature || typeof razorpay_signature !== 'string') {
     return badRequest(res, 'razorpay_signature is required.');
+  }
+  if (couponCode !== undefined && typeof couponCode !== 'string') {
+    return badRequest(res, 'couponCode must be a string.');
   }
 
   next();

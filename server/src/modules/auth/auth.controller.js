@@ -15,7 +15,7 @@ export const register = asyncHandler(async (req, res) => {
 
   return res.status(201).json(
     createApiResponse({
-      message: 'Register endpoint scaffold ready.',
+      message: 'User registered successfully.',
       data
     })
   );
@@ -26,7 +26,18 @@ export const login = asyncHandler(async (req, res) => {
 
   return res.status(200).json(
     createApiResponse({
-      message: 'Login endpoint scaffold ready.',
+      message: 'Login successful.',
+      data
+    })
+  );
+});
+
+export const googleLogin = asyncHandler(async (req, res) => {
+  const data = await authService.loginWithGoogle(req.body);
+
+  return res.status(200).json(
+    createApiResponse({
+      message: 'Google login successful.',
       data
     })
   );
@@ -37,8 +48,18 @@ export const me = asyncHandler(async (req, res) => {
 
   return res.status(200).json(
     createApiResponse({
-      message: 'Current user endpoint scaffold ready.',
+      message: 'Current user fetched successfully.',
       data
     })
   );
+});
+
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const data = await authService.forgotPassword(req.body);
+  return res.status(200).json(createApiResponse({ message: data.message, data }));
+});
+
+export const resetPassword = asyncHandler(async (req, res) => {
+  const data = await authService.resetPassword(req.body);
+  return res.status(200).json(createApiResponse({ message: data.message, data }));
 });

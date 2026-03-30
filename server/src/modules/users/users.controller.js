@@ -8,15 +8,15 @@ export const getUsersStatus = asyncHandler(async (_req, res) => {
 
 export const listUsers = asyncHandler(async (_req, res) => {
   const data = await usersService.list();
-  return res.status(200).json(createApiResponse({ message: 'Users list scaffold ready.', data }));
+  return res.status(200).json(createApiResponse({ message: 'Users fetched successfully.', data }));
 });
 
 export const getUserById = asyncHandler(async (req, res) => {
   const data = await usersService.getById(req.params.userId);
-  return res.status(200).json(createApiResponse({ message: 'User details scaffold ready.', data }));
+  return res.status(200).json(createApiResponse({ message: 'User details fetched successfully.', data }));
 });
 
 export const updateMyProfile = asyncHandler(async (req, res) => {
   const data = await usersService.updateProfile(req.user?.userId, req.body);
-  return res.status(200).json(createApiResponse({ message: 'Update profile scaffold ready.', data }));
+  return res.status(200).json(createApiResponse({ message: 'Profile updated successfully.', data }));
 });

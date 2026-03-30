@@ -6,6 +6,11 @@ export const getPaymentsStatus = asyncHandler(async (_req, res) => {
   return res.status(200).json(createApiResponse({ message: 'Payments module ready.' }));
 });
 
+export const getPaymentFeeRules = asyncHandler(async (_req, res) => {
+  const data = paymentsService.getFeeRules();
+  return res.status(200).json(createApiResponse({ message: 'Payment fee rules fetched.', data }));
+});
+
 export const listMyPayments = asyncHandler(async (req, res) => {
   const data = await paymentsService.listByUser(req.user?.userId);
   return res.status(200).json(createApiResponse({ message: 'Payments retrieved.', data }));
@@ -24,4 +29,9 @@ export const verifyPayment = asyncHandler(async (req, res) => {
 export const paymentFailure = asyncHandler(async (req, res) => {
   const data = await paymentsService.recordFailure(req.body);
   return res.status(200).json(createApiResponse({ message: 'Payment failure recorded.', data }));
+});
+
+export const requestRefund = asyncHandler(async (req, res) => {
+  const data = await paymentsService.requestRefund(req.params.orderId, req.user, req.body);
+  return res.status(200).json(createApiResponse({ message: 'Refund request submitted.', data }));
 });

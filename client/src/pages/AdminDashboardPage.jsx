@@ -1,17 +1,14 @@
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
+import { SkeletonRow } from '../components/loaders/SkeletonCard.jsx';
+import { listProducts } from '../services/products/productsApi.js';
 
 const revenueKpis = [
   { label: 'Today Revenue', value: '$2,480', trend: '+12.4%' },
   { label: 'Weekly Revenue', value: '$14,920', trend: '+8.1%' },
   { label: 'Avg. Order Value', value: '$38.60', trend: '+3.6%' },
   { label: 'Conversion Rate', value: '4.3%', trend: '+0.9%' }
-];
-
-const products = [
-  { name: 'Royal California Almonds', category: 'Almonds', price: '$24', stock: 68, status: 'Active' },
-  { name: 'Silk Roasted Cashews', category: 'Cashews', price: '$19', stock: 22, status: 'Active' },
-  { name: 'Mountain Walnut Halves', category: 'Walnuts', price: '$27', stock: 14, status: 'Low Stock' }
 ];
 
 const orders = [
@@ -45,7 +42,46 @@ function SectionCard({ title, children }) {
   );
 }
 
+function formatCurrency(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? `₹${amount.toLocaleString('en-IN')}` : '₹0';
+}
+
+function getProductStatus(product) {
+  if (Number(product.stock) < 1) return 'Out of Stock';
+  if (Number(product.stock) < 20) return 'Low Stock';
+  return 'Active';
+}
+
 function AdminDashboardPage() {
+  const [products, setProducts] = useState([]);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [productsError, setProductsError] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+
+    listProducts()
+      .then((data) => {
+        if (!mounted) return;
+        setProducts(Array.isArray(data) ? data.slice(0, 5) : []);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setProducts([]);
+        setProductsError('Unable to load products.');
+      })
+      .finally(() => {
+        if (mounted) {
+          setProductsLoading(false);
+        }
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   return (
     <motion.div
       className="space-y-5 pb-20 sm:space-y-6"
@@ -87,15 +123,17 @@ function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {products.map((product) => (
+                {productsLoading
+                  ? Array.from({ length: 3 }).map((_, index) => <SkeletonRow key={`dashboard-product-${index}`} cols={5} />)
+                  : products.map((product) => (
                   <tr key={product.name} className="border-b border-brand-50 last:border-0">
                     <td className="py-3 font-medium text-brand-900">{product.name}</td>
                     <td className="py-3 text-stone-700">{product.category}</td>
-                    <td className="py-3 text-stone-700">{product.price}</td>
+                    <td className="py-3 text-stone-700">{formatCurrency(product.price)}</td>
                     <td className="py-3 text-stone-700">{product.stock}</td>
                     <td className="py-3">
                       <span className="rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700">
-                        {product.status}
+                        {getProductStatus(product)}
                       </span>
                     </td>
                   </tr>
@@ -103,6 +141,7 @@ function AdminDashboardPage() {
               </tbody>
             </table>
           </div>
+          {!productsLoading && productsError ? <p className="mt-3 text-sm text-rose-700">{productsError}</p> : null}
         </SectionCard>
 
         <SectionCard title="Inventory Alerts">

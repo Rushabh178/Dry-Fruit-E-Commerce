@@ -5,15 +5,42 @@ import ProductCard from '../components/cards/ProductCard.jsx';
 import SmartImage from '../components/common/SmartImage.jsx';
 import SkeletonCard from '../components/loaders/SkeletonCard.jsx';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
-import { categories, featuredProducts, hero, offers, reviews, trustBadges } from '../data/homeContent.js';
+import { hero, offers, reviews, trustBadges } from '../data/homeContent.js';
+import { listProducts } from '../services/products/productsApi.js';
 
 function HomePage() {
+  const [products, setProducts] = useState([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
+  const [productsError, setProductsError] = useState('');
   const [reviewIndex, setReviewIndex] = useState(0);
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoadingProducts(false), 900);
-    return () => clearTimeout(timer);
+    let mounted = true;
+
+    async function fetchProducts() {
+      setLoadingProducts(true);
+      setProductsError('');
+
+      try {
+        const data = await listProducts();
+        if (!mounted) return;
+        setProducts(Array.isArray(data) ? data : []);
+      } catch (_error) {
+        if (!mounted) return;
+        setProducts([]);
+        setProductsError('We could not load products right now.');
+      } finally {
+        if (mounted) {
+          setLoadingProducts(false);
+        }
+      }
+    }
+
+    fetchProducts();
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -25,6 +52,27 @@ function HomePage() {
   }, []);
 
   const activeReview = useMemo(() => reviews[reviewIndex], [reviewIndex]);
+  const categories = useMemo(() => {
+    const categoryMap = new Map();
+
+    for (const product of products) {
+      if (!product?.category || categoryMap.has(product.category)) {
+        continue;
+      }
+
+      categoryMap.set(product.category, {
+        name: product.category,
+        image: product.image,
+        key: product.category.toLowerCase().replace(/\s+/g, '-')
+      });
+    }
+
+    return Array.from(categoryMap.values());
+  }, [products]);
+  const featuredProducts = useMemo(() => {
+    const featured = products.filter((product) => product.featured);
+    return featured.length > 0 ? featured.slice(0, 4) : products.slice(0, 4);
+  }, [products]);
 
   return (
     <div className="space-y-12 pb-24 sm:space-y-16">
@@ -92,9 +140,16 @@ function HomePage() {
           </Link>
         </motion.div>
         <motion.div variants={fadeUp} className="category-slider flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2">
-          {categories.map((category) => (
+          {loadingProducts
+            ? Array.from({ length: 4 }).map((_, index) => (
+                <div key={`category-skeleton-${index}`} className="premium-shell min-w-[68%] rounded-[24px] p-3 sm:min-w-[45%] lg:min-w-[28%]">
+                  <div className="skeleton-shimmer h-44 rounded-2xl" />
+                  <div className="skeleton-shimmer mt-3 h-6 w-2/3 rounded-full" />
+                </div>
+              ))
+            : categories.map((category) => (
             <article
-              key={category.name}
+              key={category.key}
               className="premium-shell group min-w-[68%] snap-start overflow-hidden rounded-[24px] p-3 sm:min-w-[45%] lg:min-w-[28%]"
             >
               <div className="overflow-hidden rounded-2xl">
@@ -108,6 +163,16 @@ function HomePage() {
             </article>
           ))}
         </motion.div>
+        {!loadingProducts && productsError ? (
+          <div className="rounded-[24px] border border-rose-200 bg-rose-50 px-4 py-5 text-sm font-medium text-rose-700">
+            {productsError}
+          </div>
+        ) : null}
+        {!loadingProducts && !productsError && categories.length === 0 ? (
+          <div className="rounded-[24px] border border-brand-100 bg-brand-50/70 px-4 py-5 text-sm text-stone-600">
+            No product categories are available yet.
+          </div>
+        ) : null}
       </motion.section>
 
       <motion.section
@@ -125,9 +190,19 @@ function HomePage() {
           {loadingProducts
             ? Array.from({ length: 4 }).map((_, index) => <SkeletonCard key={`skeleton-${index}`} />)
             : featuredProducts.map((product, index) => (
-                <ProductCard key={product.name} product={product} index={index} animation={fadeUp} />
+                <ProductCard key={product._id || product.name} product={product} index={index} animation={fadeUp} />
               ))}
         </motion.div>
+        {!loadingProducts && productsError ? (
+          <div className="rounded-[24px] border border-rose-200 bg-rose-50 px-4 py-5 text-sm font-medium text-rose-700">
+            {productsError}
+          </div>
+        ) : null}
+        {!loadingProducts && !productsError && featuredProducts.length === 0 ? (
+          <div className="rounded-[24px] border border-brand-100 bg-brand-50/70 px-4 py-5 text-sm text-stone-600">
+            No products are available right now.
+          </div>
+        ) : null}
       </motion.section>
 
       <motion.section

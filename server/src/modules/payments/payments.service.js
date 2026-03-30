@@ -1,9 +1,18 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
 import env from '../../config/env.js';
+import couponsService from '../coupons/coupons.service.js';
+import Order from '../orders/orders.model.js';
+import Product from '../products/products.model.js';
 import Payment from './payments.model.js';
 
 let razorpayClient = null;
+const RESERVATION_WINDOW_MS = 10 * 60 * 1000;
+const DELIVERY_FEE = Number.isFinite(env.deliveryFee) ? env.deliveryFee : 99;
+const FREE_DELIVERY_THRESHOLD = Number.isFinite(env.freeDeliveryThreshold)
+  ? env.freeDeliveryThreshold
+  : 1000;
 
 function getRazorpayClient() {
   if (!env.razorpayKeyId || !env.razorpayKeySecret) {
@@ -22,28 +31,260 @@ function getRazorpayClient() {
   return razorpayClient;
 }
 
+function buildError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function assertObjectId(value, fieldName) {
+  if (!mongoose.Types.ObjectId.isValid(String(value || ''))) {
+    throw buildError(`${fieldName} is invalid.`, 400);
+  }
+}
+
+function normalizePositiveNumber(value, fieldName) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw buildError(`${fieldName} must be a valid non-negative number.`, 400);
+  }
+
+  return parsed;
+}
+
+function normalizeShippingAddress(address) {
+  const payload = address && typeof address === 'object' ? address : null;
+  if (!payload) {
+    throw buildError('Delivery address is required.', 400);
+  }
+
+  const normalized = {
+    fullName: String(payload.fullName || '').trim(),
+    phone: String(payload.phone || '').trim(),
+    pincode: String(payload.pincode || '').trim(),
+    city: String(payload.city || '').trim(),
+    state: String(payload.state || '').trim(),
+    street: String(payload.street || '').trim(),
+    landmark: String(payload.landmark || '').trim(),
+    type: String(payload.type || 'home').trim().toLowerCase()
+  };
+
+  if (normalized.type === 'work') {
+    normalized.type = 'office';
+  }
+
+  for (const field of ['fullName', 'phone', 'pincode', 'city', 'state', 'street']) {
+    if (!normalized[field]) {
+      throw buildError(`Delivery address ${field} is required.`, 400);
+    }
+  }
+
+  if (!/^\d{10}$/.test(normalized.phone.replace(/\s/g, ''))) {
+    throw buildError('Delivery address phone must be a valid 10-digit number.', 400);
+  }
+
+  if (!/^\d{6}$/.test(normalized.pincode)) {
+    throw buildError('Delivery address PIN code must be a valid 6-digit number.', 400);
+  }
+
+  if (!['home', 'office', 'other'].includes(normalized.type)) {
+    throw buildError('Delivery address type must be home, office, or other.', 400);
+  }
+
+  return normalized;
+}
+
+async function releaseLockedStockForOrder(order) {
+  for (const item of order.items) {
+    await Product.findOneAndUpdate(
+      {
+        _id: item.productId,
+        lockedStock: { $gte: item.quantity }
+      },
+      { $inc: { lockedStock: -item.quantity } },
+      { new: false }
+    );
+  }
+}
+
+function appendTrackingIfMissing(orderDoc, status) {
+  const exists = orderDoc.trackingHistory.some((item) => item.status === status);
+  if (!exists) {
+    orderDoc.trackingHistory.push({ status, time: new Date() });
+  }
+}
+
+async function expireOrderReservation(orderDoc) {
+  await releaseLockedStockForOrder(orderDoc);
+  orderDoc.paymentPending = false;
+  orderDoc.stockReservedUntil = null;
+  orderDoc.orderStatus = 'Cancelled';
+  appendTrackingIfMissing(orderDoc, 'Cancelled');
+  await orderDoc.save();
+}
+
+async function releaseExpiredReservations() {
+  const expiredOrders = await Order.find({
+    paymentPending: true,
+    stockReservedUntil: { $lte: new Date() }
+  });
+
+  for (const order of expiredOrders) {
+    await expireOrderReservation(order);
+
+    await Payment.updateMany(
+      { orderId: order._id, status: 'created' },
+      { $set: { status: 'expired' } }
+    );
+  }
+}
+
 const paymentsService = {
+  getFeeRules() {
+    return {
+      deliveryFee: DELIVERY_FEE,
+      freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD
+    };
+  },
+
   async listByUser(userId) {
+    await releaseExpiredReservations();
     return Payment.find({ userId }).sort({ createdAt: -1 }).lean();
   },
 
   async createIntent(payload, user) {
-    const amount = Number(payload.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      const error = new Error('Amount must be a positive number.');
-      error.statusCode = 400;
+    await releaseExpiredReservations();
+
+    if (!user?.userId) {
+      throw buildError('Authentication required to start payment.', 401);
+    }
+
+    const cartItems = Array.isArray(payload.items) ? payload.items : [];
+    if (cartItems.length === 0) {
+      throw buildError('At least one cart item is required.');
+    }
+
+    const shippingAddress = normalizeShippingAddress(payload.address);
+
+    const requestedDeliveryFee = normalizePositiveNumber(payload.deliveryFee || 0, 'deliveryFee');
+    const requestedAmount = normalizePositiveNumber(payload.amount, 'amount');
+    const currency = String(payload.currency || 'INR').trim();
+
+    const normalizedItems = [];
+    const reservedItems = [];
+    let subtotal = 0;
+
+    try {
+      for (const rawItem of cartItems) {
+        assertObjectId(rawItem.productId, 'productId');
+
+        const quantity = Number(rawItem.quantity);
+        if (!Number.isInteger(quantity) || quantity < 1) {
+          throw buildError('Item quantity must be an integer greater than 0.');
+        }
+
+        const reservedProduct = await Product.findOneAndUpdate(
+          {
+            _id: rawItem.productId,
+            $expr: {
+              $gte: [{ $subtract: ['$stock', '$lockedStock'] }, quantity]
+            }
+          },
+          { $inc: { lockedStock: quantity } },
+          { new: true }
+        ).lean();
+
+        if (!reservedProduct) {
+          throw buildError('One or more products are out of stock.', 409);
+        }
+
+        reservedItems.push({ productId: rawItem.productId, quantity });
+        normalizedItems.push({
+          productId: rawItem.productId,
+          quantity,
+          unitPrice: Number(reservedProduct.price)
+        });
+
+        subtotal += Number(reservedProduct.price) * quantity;
+      }
+    } catch (error) {
+      for (const item of reservedItems) {
+        await Product.findOneAndUpdate(
+          { _id: item.productId, lockedStock: { $gte: item.quantity } },
+          { $inc: { lockedStock: -item.quantity } }
+        );
+      }
+
       throw error;
     }
 
+    const computedDeliveryFee = subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
+    const orderValue = Number((subtotal + computedDeliveryFee).toFixed(2));
+
+    if (Math.abs(computedDeliveryFee - requestedDeliveryFee) > 0.01) {
+      for (const item of reservedItems) {
+        await Product.findOneAndUpdate(
+          { _id: item.productId, lockedStock: { $gte: item.quantity } },
+          { $inc: { lockedStock: -item.quantity } }
+        );
+      }
+
+      throw buildError('Delivery fee mismatch. Please refresh checkout and retry.', 409);
+    }
+    let discount = 0;
+
+    if (payload.couponCode) {
+      const couponValidation = await couponsService.validateCoupon(
+        { code: payload.couponCode, orderValue },
+        user
+      );
+      discount = Number(couponValidation.discount || 0);
+    }
+
+    const finalAmount = Number((orderValue - discount).toFixed(2));
+    if (Math.abs(finalAmount - requestedAmount) > 0.01) {
+      for (const item of reservedItems) {
+        await Product.findOneAndUpdate(
+          { _id: item.productId, lockedStock: { $gte: item.quantity } },
+          { $inc: { lockedStock: -item.quantity } }
+        );
+      }
+
+      throw buildError('Pricing mismatch. Please refresh checkout and retry.', 409);
+    }
+
+    const orderDoc = await Order.create({
+      userId: user.userId,
+      items: normalizedItems,
+      total: finalAmount,
+      shippingAddress,
+      paymentPending: true,
+      stockReservedUntil: new Date(Date.now() + RESERVATION_WINDOW_MS),
+      orderStatus: 'Placed',
+      trackingHistory: [{ status: 'Placed', time: new Date() }]
+    });
+
     const client = getRazorpayClient();
     const order = await client.orders.create({
-      amount: Math.round(amount * 100),
-      currency: payload.currency || 'INR',
+      amount: Math.round(finalAmount * 100),
+      currency,
       receipt: `rcpt_${Date.now()}`,
       notes: {
-        userId: user?.userId || 'guest',
-        source: 'web-checkout'
+        userId: user.userId,
+        source: 'web-checkout',
+        orderId: String(orderDoc._id)
       }
+    });
+
+    await Payment.create({
+      razorpayOrderId: order.id,
+      amount: finalAmount,
+      currency: order.currency,
+      status: 'created',
+      userId: user.userId,
+      orderId: orderDoc._id,
+      reservationExpiresAt: orderDoc.stockReservedUntil,
+      couponCode: payload.couponCode ? String(payload.couponCode).trim().toUpperCase() : ''
     });
 
     return {
@@ -51,11 +292,20 @@ const paymentsService = {
       amount: order.amount,
       currency: order.currency,
       keyId: env.razorpayKeyId,
-      receipt: order.receipt
+      receipt: order.receipt,
+      reservationExpiresAt: orderDoc.stockReservedUntil,
+      computed: {
+        subtotal: Number(subtotal.toFixed(2)),
+        deliveryFee: computedDeliveryFee,
+        discount,
+        finalAmount
+      }
     };
   },
 
   async verify(payload, user) {
+    await releaseExpiredReservations();
+
     const {
       razorpay_order_id: orderId,
       razorpay_payment_id: paymentId,
@@ -77,29 +327,87 @@ const paymentsService = {
       crypto.timingSafeEqual(expectedBuf, receivedBuf);
 
     if (!verified) {
-      const error = new Error('Payment signature verification failed.');
-      error.statusCode = 400;
+      throw buildError('Payment signature verification failed.');
+    }
+
+    const paymentRecord = await Payment.findOne({ razorpayOrderId: orderId });
+    if (!paymentRecord) {
+      throw buildError('Payment order context not found.', 404);
+    }
+
+    if (paymentRecord.status === 'captured' && paymentRecord.razorpayPaymentId === paymentId) {
+      return {
+        verified: true,
+        orderId,
+        paymentId,
+        recordId: String(paymentRecord._id),
+        status: 'captured',
+        couponRedemption: null
+      };
+    }
+
+    const orderDoc = await Order.findById(paymentRecord.orderId);
+    if (!orderDoc) {
+      throw buildError('Linked order not found for payment.', 404);
+    }
+
+    if (!orderDoc.paymentPending) {
+      throw buildError('Order is no longer in pending payment state.', 409);
+    }
+
+    if (orderDoc.stockReservedUntil && orderDoc.stockReservedUntil.getTime() < Date.now()) {
+      await expireOrderReservation(orderDoc);
+      paymentRecord.status = 'expired';
+      await paymentRecord.save();
+      throw buildError('Stock reservation expired. Please retry checkout.', 409);
+    }
+
+    const finalizedItems = [];
+    try {
+      for (const item of orderDoc.items) {
+        const updatedProduct = await Product.findOneAndUpdate(
+          {
+            _id: item.productId,
+            stock: { $gte: item.quantity },
+            lockedStock: { $gte: item.quantity }
+          },
+          { $inc: { stock: -item.quantity, lockedStock: -item.quantity } },
+          { new: false }
+        );
+
+        if (!updatedProduct) {
+          throw buildError('Could not finalize stock for one or more items.', 409);
+        }
+
+        finalizedItems.push(item);
+      }
+    } catch (error) {
+      for (const item of finalizedItems) {
+        await Product.findByIdAndUpdate(item.productId, {
+          $inc: { stock: item.quantity, lockedStock: item.quantity }
+        });
+      }
+
       throw error;
     }
 
-    // Persist the transaction record (idempotent — unique index on razorpayPaymentId)
-    let paymentRecord;
-    try {
-      paymentRecord = await Payment.create({
-        razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-        amount: 0,           // exact amount updated below via Razorpay fetch if needed
-        currency: 'INR',
-        status: 'captured',
-        userId: user?.userId || undefined
+    orderDoc.paymentPending = false;
+    orderDoc.stockReservedUntil = null;
+    orderDoc.orderStatus = 'Confirmed';
+    appendTrackingIfMissing(orderDoc, 'Confirmed');
+    await orderDoc.save();
+
+    paymentRecord.status = 'captured';
+    paymentRecord.razorpayPaymentId = paymentId;
+    paymentRecord.reservationExpiresAt = null;
+    await paymentRecord.save();
+
+    let couponRedemption = null;
+    if (paymentRecord.couponCode) {
+      couponRedemption = await couponsService.markCouponUsed({
+        code: paymentRecord.couponCode,
+        userId: user?.userId
       });
-    } catch (dbError) {
-      // Duplicate key: payment was already verified (idempotent re-submission)
-      if (dbError.code === 11000) {
-        paymentRecord = await Payment.findOne({ razorpayPaymentId: paymentId }).lean();
-      } else {
-        throw dbError;
-      }
     }
 
     return {
@@ -107,14 +415,74 @@ const paymentsService = {
       orderId,
       paymentId,
       recordId: String(paymentRecord._id),
-      status: 'captured'
+      status: 'captured',
+      couponRedemption
     };
   },
 
   async recordFailure(payload) {
+    await releaseExpiredReservations();
+
+    const failureOrderId =
+      payload.razorpayOrderId || payload.metadata?.order_id || payload.metadata?.razorpay_order_id;
+
+    if (failureOrderId) {
+      const paymentRecord = await Payment.findOne({ razorpayOrderId: failureOrderId });
+      if (paymentRecord && paymentRecord.status === 'created') {
+        const orderDoc = await Order.findById(paymentRecord.orderId);
+        if (orderDoc && orderDoc.paymentPending) {
+          await expireOrderReservation(orderDoc);
+        }
+
+        paymentRecord.status = 'failed';
+        paymentRecord.reservationExpiresAt = null;
+        await paymentRecord.save();
+      }
+    }
+
     return {
       reason: payload.reason || 'payment_failed',
       metadata: payload.metadata || null
+    };
+  },
+
+  async requestRefund(orderId, user, payload = {}) {
+    assertObjectId(orderId, 'orderId');
+
+    if (!user?.userId) {
+      throw buildError('Authentication required.', 401);
+    }
+
+    const payment = await Payment.findOne({ orderId }).sort({ createdAt: -1 });
+    if (!payment) {
+      throw buildError('Payment record not found for this order.', 404);
+    }
+
+    if (String(payment.userId) !== String(user.userId)) {
+      throw buildError('You are not allowed to request refund for this payment.', 403);
+    }
+
+    if (payment.status !== 'captured') {
+      throw buildError('Refund can only be requested for paid orders.', 409);
+    }
+
+    if (['requested', 'processed'].includes(payment.refundStatus || 'none')) {
+      throw buildError('Refund request already exists for this payment.', 409);
+    }
+
+    payment.refundStatus = 'requested';
+    payment.refundReason = String(payload.reason || '').trim();
+    payment.refundRequestedAt = new Date();
+    payment.refundAmount = Number(payment.amount || 0);
+    payment.refundProcessedAt = null;
+    await payment.save();
+
+    return {
+      paymentId: String(payment._id),
+      orderId: String(payment.orderId),
+      refundStatus: payment.refundStatus,
+      refundRequestedAt: payment.refundRequestedAt,
+      refundAmount: payment.refundAmount
     };
   }
 };

@@ -3,13 +3,24 @@ import mongoose from 'mongoose';
 const paymentSchema = new mongoose.Schema(
   {
     razorpayOrderId:   { type: String, required: true, unique: true, index: true },
-    razorpayPaymentId: { type: String, required: true, unique: true, index: true },
+    razorpayPaymentId: { type: String, unique: true, sparse: true, index: true },
     amount:   { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'INR', trim: true },
-    status:   { type: String, enum: ['created', 'captured', 'failed'], default: 'captured' },
+    status:   { type: String, enum: ['created', 'captured', 'failed', 'expired'], default: 'created' },
     userId:   { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     // linked to an Order once the order lifecycle begins
-    orderId:  { type: mongoose.Schema.Types.ObjectId, ref: 'Order' }
+    orderId:  { type: mongoose.Schema.Types.ObjectId, ref: 'Order' },
+    couponCode: { type: String, default: '', trim: true, uppercase: true },
+    reservationExpiresAt: { type: Date, default: null },
+    refundStatus: {
+      type: String,
+      enum: ['none', 'requested', 'processed', 'rejected'],
+      default: 'none'
+    },
+    refundAmount: { type: Number, default: 0, min: 0 },
+    refundReason: { type: String, default: '', trim: true },
+    refundRequestedAt: { type: Date, default: null },
+    refundProcessedAt: { type: Date, default: null }
   },
   { timestamps: true }
 );

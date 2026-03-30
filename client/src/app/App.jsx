@@ -31,6 +31,10 @@ const routeMeta = {
     title: 'Admin Login | NutriGold',
     description: 'Secure admin authentication for NutriGold operations.'
   },
+  '/forgot-password': {
+    title: 'Forgot Password | NutriGold',
+    description: 'Recover your NutriGold account access securely.'
+  },
   '/admin/dashboard': {
     title: 'Admin Dashboard | NutriGold',
     description: 'Manage products, orders, users, and analytics from the admin dashboard.'

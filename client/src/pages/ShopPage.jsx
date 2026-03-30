@@ -3,23 +3,49 @@ import { motion } from 'framer-motion';
 import ProductCard from '../components/cards/ProductCard.jsx';
 import SkeletonCard from '../components/loaders/SkeletonCard.jsx';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
-import { featuredProducts } from '../data/homeContent.js';
-
-const CATEGORIES = ['All', ...new Set(featuredProducts.map((p) => p.category))];
+import { listProducts } from '../services/products/productsApi.js';
 
 function ShopPage() {
+  const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(timer);
+    let mounted = true;
+
+    async function fetchProducts() {
+      setLoading(true);
+      setError('');
+
+      try {
+        const data = await listProducts();
+        if (!mounted) return;
+        setProducts(Array.isArray(data) ? data : []);
+      } catch (_error) {
+        if (!mounted) return;
+        setProducts([]);
+        setError('Unable to load products right now. Please try again.');
+      } finally {
+        if (mounted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    fetchProducts();
+
+    return () => {
+      mounted = false;
+    };
   }, []);
+
+  const categories = ['All', ...new Set(products.map((product) => product.category).filter(Boolean))];
 
   const filtered =
     activeFilter === 'All'
-      ? featuredProducts
-      : featuredProducts.filter((p) => p.category === activeFilter);
+      ? products
+      : products.filter((product) => product.category === activeFilter);
 
   return (
     <motion.section
@@ -40,7 +66,7 @@ function ShopPage() {
         role="group"
         aria-label="Filter by category"
       >
-        {CATEGORIES.map((cat) => (
+        {categories.map((cat) => (
           <button
             key={cat}
             type="button"
@@ -66,13 +92,19 @@ function ShopPage() {
         {loading
           ? Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)
           : filtered.map((product, index) => (
-              <motion.div key={product.name} variants={fadeUp}>
+              <motion.div key={product._id || product.name} variants={fadeUp}>
                 <ProductCard product={product} index={index} animation={fadeUp} />
               </motion.div>
             ))}
       </div>
 
-      {!loading && filtered.length === 0 && (
+      {!loading && error && (
+        <div className="rounded-[24px] border border-rose-200 bg-rose-50 px-4 py-5 text-center text-sm font-medium text-rose-700">
+          {error}
+        </div>
+      )}
+
+      {!loading && !error && filtered.length === 0 && (
         <p className="py-8 text-center text-sm text-stone-500">
           No products found in this category.
         </p>

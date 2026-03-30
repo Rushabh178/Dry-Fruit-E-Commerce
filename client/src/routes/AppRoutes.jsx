@@ -1,10 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Suspense } from 'react';
-import { Routes, useLocation } from 'react-router-dom';
+import { useLocation, useRoutes } from 'react-router-dom';
 import { pageReveal } from '../components/motion/animations.js';
 import SkeletonCard from '../components/loaders/SkeletonCard.jsx';
-import AdminRoutes from './AdminRoutes.jsx';
-import PublicRoutes from './PublicRoutes.jsx';
+import { createAdminRoutes } from './AdminRoutes.jsx';
+import { createPublicRoutes } from './PublicRoutes.jsx';
 
 function PageLoadingFallback() {
   return (
@@ -39,13 +39,14 @@ function AnimatedPage({ children }) {
 function AppRoutes() {
   const location = useLocation();
   const wrap = (element) => <AnimatedPage>{element}</AnimatedPage>;
+  const routeTree = [...createPublicRoutes(wrap), ...createAdminRoutes(wrap)];
+  const routedElement = useRoutes(routeTree, location);
 
   return (
     <AnimatePresence mode="wait">
-      <Routes location={location} key={location.pathname}>
-        <PublicRoutes wrap={wrap} />
-        <AdminRoutes wrap={wrap} />
-      </Routes>
+      <motion.div key={location.pathname} className="contents">
+        {routedElement}
+      </motion.div>
     </AnimatePresence>
   );
 }

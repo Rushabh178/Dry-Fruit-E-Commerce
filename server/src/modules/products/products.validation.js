@@ -63,7 +63,10 @@ function validatePayload(payload, { partial = false } = {}) {
   }
 
   if (payload.featured !== undefined && typeof payload.featured !== 'boolean') {
-    errors.push('featured must be a boolean.');
+    const normalizedFeatured = String(payload.featured).trim().toLowerCase();
+    if (!['true', 'false'].includes(normalizedFeatured)) {
+      errors.push('featured must be a boolean.');
+    }
   }
 
   return errors;
@@ -71,7 +74,20 @@ function validatePayload(payload, { partial = false } = {}) {
 
 function createValidator({ partial }) {
   return (req, _res, next) => {
-    const errors = validatePayload(req.body || {}, { partial });
+    const payload = req.body || {};
+
+    if (!partial && !req.file && !isNonEmptyString(payload.image)) {
+      const error = new Error('Product validation failed.');
+      error.statusCode = 400;
+      error.details = ['image is required (upload file or provide image URL).'];
+      return next(error);
+    }
+
+    if (req.file) {
+      delete payload.image;
+    }
+
+    const errors = validatePayload(payload, { partial });
     if (errors.length > 0) {
       const error = new Error('Product validation failed.');
       error.statusCode = 400;
@@ -86,4 +102,31 @@ function createValidator({ partial }) {
 export const productsValidation = {
   create: [createValidator({ partial: false })],
   update: [createValidator({ partial: true })]
+};
+
+function validateReview(req, _res, next) {
+  const errors = [];
+  const rating = Number(req.body?.rating);
+  const comment = String(req.body?.comment || '').trim();
+
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+    errors.push('rating must be a number between 1 and 5.');
+  }
+
+  if (!comment) {
+    errors.push('comment is required.');
+  }
+
+  if (errors.length > 0) {
+    const error = new Error('Review validation failed.');
+    error.statusCode = 400;
+    error.details = errors;
+    return next(error);
+  }
+
+  return next();
+}
+
+export const productReviewsValidation = {
+  upsert: [validateReview]
 };

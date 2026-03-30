@@ -5,18 +5,46 @@ import { useCart } from '../../contexts/CartContext.jsx';
 import { useWishlist } from '../../contexts/WishlistContext.jsx';
 import SmartImage from '../common/SmartImage.jsx';
 
+function formatCurrency(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) {
+    return value || '₹0';
+  }
+
+  return `₹${amount.toLocaleString('en-IN')}`;
+}
+
+function resolveOriginalPrice(product, currentPrice) {
+  const explicitOriginalPrice = Number(product.originalPrice);
+  if (Number.isFinite(explicitOriginalPrice) && explicitOriginalPrice >= currentPrice) {
+    return explicitOriginalPrice;
+  }
+
+  const discountPercent = Number(product.discountPercent ?? product.discount ?? 0);
+  if (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent >= 100) {
+    return null;
+  }
+
+  return Number((currentPrice / (1 - discountPercent / 100)).toFixed(2));
+}
+
 function ProductCard({ product, index, animation, onAddToCart }) {
   const [quantity, setQuantity] = useState(1);
   const [isAdded, setIsAdded] = useState(false);
   const [cartBurst, setCartBurst] = useState(false);
+  const [wishlistBurst, setWishlistBurst] = useState(false);
   const { addToCart } = useCart();
-  const { addToWishlist, removeFromWishlist, isWishlisted } = useWishlist();
-  const isFavorite = isWishlisted(product.name);
+  const { addToWishlist, removeFromWishlist, isWishlisted, buildWishlistId } = useWishlist();
+  const wishlistId = buildWishlistId(product);
+  const isFavorite = isWishlisted(wishlistId);
 
-  const discountValue = Number(product.discountPercent ?? product.discount ?? 15);
-  const discountText = product.discountLabel || `${discountValue}% OFF`;
-  const currentPrice = product.price || '$24';
-  const originalPrice = product.originalPrice || '$32';
+  const discountValue = Math.max(0, Number(product.discountPercent ?? product.discount ?? 0));
+  const discountText =
+    discountValue > 0 ? product.discountLabel || `${discountValue}% OFF` : product.discountLabel || 'Fresh Stock';
+  const numericCurrentPrice = Number(product.price);
+  const currentPrice = formatCurrency(product.price);
+  const originalPriceValue = resolveOriginalPrice(product, numericCurrentPrice);
+  const originalPrice = originalPriceValue ? formatCurrency(originalPriceValue) : '';
   const ratingValue = Number(product.rating ?? 4.8);
   const ratingLabel = ratingValue.toFixed(1);
   const filledStars = Math.max(0, Math.min(5, Math.round(ratingValue)));
@@ -42,13 +70,18 @@ function ProductCard({ product, index, animation, onAddToCart }) {
 
   const toggleFavorite = () => {
     if (isFavorite) {
-      removeFromWishlist(product.name);
+      removeFromWishlist(wishlistId);
       toast('Removed from wishlist');
       return;
     }
 
     addToWishlist(product);
+    setWishlistBurst(true);
     toast.success('Added to wishlist');
+
+    window.setTimeout(() => {
+      setWishlistBurst(false);
+    }, 650);
   };
 
   return (
@@ -70,19 +103,50 @@ function ProductCard({ product, index, animation, onAddToCart }) {
         <motion.button
           type="button"
           aria-label={isFavorite ? 'Remove from wishlist' : 'Add to wishlist'}
+          aria-pressed={isFavorite}
           className={`absolute right-3 top-3 z-10 inline-flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur transition ${
             isFavorite
-              ? 'border-brand-700 bg-brand-700 text-white shadow-lg'
+              ? 'border-rose-300 bg-gradient-to-br from-rose-500 to-rose-600 text-white shadow-[0_14px_28px_rgba(225,29,72,0.28)]'
               : 'border-white/80 bg-white/85 text-brand-800 hover:bg-white'
           }`}
+          initial={false}
+          animate={isFavorite ? { scale: 1.08 } : { scale: 1 }}
+          transition={{ type: 'spring', stiffness: 380, damping: 20, mass: 0.7 }}
           whileTap={{ scale: 0.9 }}
-          whileHover={{ scale: 1.06 }}
+          whileHover={{ scale: 1.06, y: -1 }}
           onClick={toggleFavorite}
         >
           <span className="sr-only">Wishlist</span>
-          <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill={isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8">
+          <motion.svg
+            viewBox="0 0 24 24"
+            className="h-4.5 w-4.5"
+            fill="currentColor"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            initial={false}
+            animate={{ scale: isFavorite ? 1.06 : 1 }}
+            transition={{ type: 'spring', stiffness: 440, damping: 22 }}
+          >
             <path d="M12 20.5 4.8 13.6a4.7 4.7 0 0 1 6.7-6.5L12 7.6l.5-.5a4.7 4.7 0 0 1 6.7 6.5Z" />
-          </svg>
+            <motion.path
+              d="M12 20.5 4.8 13.6a4.7 4.7 0 0 1 6.7-6.5L12 7.6l.5-.5a4.7 4.7 0 0 1 6.7 6.5Z"
+              initial={false}
+              animate={{ fillOpacity: isFavorite ? 1 : 0 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+            />
+          </motion.svg>
+
+          <AnimatePresence>
+            {wishlistBurst ? (
+              <motion.span
+                initial={{ scale: 0.4, opacity: 0.8 }}
+                animate={{ scale: 1.9, opacity: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.5, ease: 'easeOut' }}
+                className="pointer-events-none absolute inset-0 rounded-full border border-rose-200"
+              />
+            ) : null}
+          </AnimatePresence>
         </motion.button>
 
         <SmartImage
@@ -105,13 +169,13 @@ function ProductCard({ product, index, animation, onAddToCart }) {
         </div>
 
         <h3 className="text-[1.42rem] font-semibold leading-tight text-brand-900">{product.name}</h3>
-        <p className="text-sm text-stone-600">{product.weight}</p>
+        <p className="text-sm text-stone-600">{product.weight || product.description || 'Premium selection'}</p>
 
         <div className="flex items-end gap-2 pt-1.5">
           <p className="text-2xl font-semibold text-brand-900">{currentPrice}</p>
-          <p className="text-sm text-stone-500 line-through">{originalPrice}</p>
+          {originalPrice ? <p className="text-sm text-stone-500 line-through">{originalPrice}</p> : null}
           <span className="premium-chip ml-auto border-[#d7b184] bg-[#fff6e9] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-brand-700">
-            Reserve Batch
+            {Number(product.stock) > 0 ? 'In Stock' : 'Sold Out'}
           </span>
         </div>
 
@@ -139,9 +203,10 @@ function ProductCard({ product, index, animation, onAddToCart }) {
           <motion.button
             type="button"
             onClick={handleAddToCart}
+            disabled={Number(product.stock) < 1}
             whileTap={{ scale: 0.95 }}
             whileHover={{ y: -1 }}
-            className="relative overflow-hidden rounded-full border border-brand-700 bg-brand-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-900"
+            className="relative overflow-hidden rounded-full border border-brand-700 bg-brand-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span className="relative z-[2] inline-flex items-center gap-1.5">
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
@@ -149,7 +214,7 @@ function ProductCard({ product, index, animation, onAddToCart }) {
                 <circle cx="9.2" cy="19" r="1.6" />
                 <circle cx="17" cy="19" r="1.6" />
               </svg>
-              Add to Cart
+              {Number(product.stock) > 0 ? 'Add to Cart' : 'Out of Stock'}
             </span>
 
             <AnimatePresence>

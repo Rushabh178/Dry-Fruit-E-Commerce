@@ -9,25 +9,6 @@ const initialForm = {
 	password: ''
 };
 
-function encodeBase64Url(value) {
-	const encoded = btoa(value);
-	return encoded.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function createMockAdminToken(email) {
-	const header = { alg: 'none', typ: 'JWT' };
-	const payload = {
-		role: 'admin',
-		email,
-		iat: Math.floor(Date.now() / 1000)
-	};
-
-	const encodedHeader = encodeBase64Url(JSON.stringify(header));
-	const encodedPayload = encodeBase64Url(JSON.stringify(payload));
-
-	return `${encodedHeader}.${encodedPayload}.mock-signature`;
-}
-
 function validate(form) {
 	const errors = {};
 
@@ -79,20 +60,28 @@ function AdminLogin() {
 		setIsSubmitting(true);
 
 		try {
-			// Token-ready axios integration placeholder.
-			// Replace with real endpoint when backend auth is implemented:
-			// const response = await httpClient.post('/auth/admin/login', form);
-			// const token = response?.data?.data?.accessToken;
-			// if (token) localStorage.setItem('admin_access_token', token);
-			await new Promise((resolve) => setTimeout(resolve, 900));
+			const response = await httpClient.post('/auth/login', {
+				email: form.email.trim().toLowerCase(),
+				password: form.password
+			});
 
-			// Temporary token simulation for admin route readiness.
-			localStorage.setItem('admin_access_token', createMockAdminToken(form.email));
+			const token = response?.data?.data?.token;
+			const user = response?.data?.data?.user;
 
-			toast.success('Admin login UI ready. Backend auth hook pending.');
+			if (!token || !user) {
+				throw new Error('Invalid login response.');
+			}
+
+			if (!['admin', 'superadmin'].includes(user.role)) {
+				toast.error('This account does not have admin access.');
+				return;
+			}
+
+			localStorage.setItem('admin_access_token', token);
+			toast.success('Admin login successful.');
 			navigate('/admin/dashboard');
 		} catch (_error) {
-			toast.error('Unable to sign in as admin right now.');
+			toast.error('Unable to sign in with admin credentials.');
 		} finally {
 			setIsSubmitting(false);
 		}
@@ -170,7 +159,11 @@ function AdminLogin() {
 					>
 						{isSubmitting ? 'Authenticating...' : 'Sign In to Admin'}
 					</motion.button>
-				</form>
+					<p className="text-center text-sm text-stone-500">
+						<a href="/forgot-password" className="font-semibold text-brand-700 hover:text-brand-800">
+							Forgot password?
+						</a>
+					</p>				</form>
 			</div>
 		</motion.section>
 	);

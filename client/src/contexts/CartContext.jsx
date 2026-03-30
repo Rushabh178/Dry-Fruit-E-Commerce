@@ -3,6 +3,10 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 const CART_STORAGE_KEY = 'ng_cart_items';
 const CartContext = createContext(null);
 
+function isMongoObjectId(value) {
+  return typeof value === 'string' && /^[a-f\d]{24}$/i.test(value.trim());
+}
+
 function parseStoredCartItems() {
   try {
     const rawValue = localStorage.getItem(CART_STORAGE_KEY);
@@ -33,10 +37,17 @@ function normalizePrice(value) {
 }
 
 function normalizeItem(product, quantity) {
+  const backendProductId =
+    (isMongoObjectId(String(product?._id || '')) && String(product._id)) ||
+    (isMongoObjectId(String(product?.productId || '')) && String(product.productId)) ||
+    (isMongoObjectId(String(product?.backendProductId || '')) && String(product.backendProductId)) ||
+    null;
+
   const fallbackId = String(product?.name || '').toLowerCase().replace(/\s+/g, '-');
 
   return {
-    id: product?.id || fallbackId || `item-${Date.now()}`,
+    id: backendProductId || product?.id || fallbackId || `item-${Date.now()}`,
+    backendProductId,
     name: product?.name || 'Premium Product',
     note: product?.weight || product?.category || 'Curated selection',
     image: product?.image || '',

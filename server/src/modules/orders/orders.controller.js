@@ -8,25 +8,35 @@ export const getOrdersStatus = asyncHandler(async (_req, res) => {
 
 export const listMyOrders = asyncHandler(async (req, res) => {
   const data = await ordersService.listByUser(req.user?.userId);
-  return res.status(200).json(createApiResponse({ message: 'My orders list scaffold ready.', data }));
+  return res.status(200).json(createApiResponse({ message: 'My orders fetched successfully.', data }));
+});
+
+export const listAdminOrders = asyncHandler(async (_req, res) => {
+  const data = await ordersService.listForAdmin();
+  return res.status(200).json(createApiResponse({ message: 'Admin orders fetched successfully.', data }));
 });
 
 export const getOrderById = asyncHandler(async (req, res) => {
-  const data = await ordersService.getById(req.params.orderId);
-  return res.status(200).json(createApiResponse({ message: 'Order details scaffold ready.', data }));
+  const data = await ordersService.getById(req.params.orderId, req.user);
+  return res.status(200).json(createApiResponse({ message: 'Order details fetched successfully.', data }));
 });
 
 export const createOrder = asyncHandler(async (req, res) => {
   const data = await ordersService.create(req.body, req.user);
-  return res.status(201).json(createApiResponse({ message: 'Create order scaffold ready.', data }));
+  return res.status(201).json(createApiResponse({ message: 'Order created successfully.', data }));
+});
+
+export const cancelMyOrder = asyncHandler(async (req, res) => {
+  const data = await ordersService.cancelOrder(req.params.orderId, req.user);
+  return res.status(200).json(createApiResponse({ message: 'Order cancelled successfully.', data }));
 });
 
 export const updateOrderStatus = asyncHandler(async (req, res) => {
   const data = await ordersService.updateStatus(req.params.orderId, req.body);
-  return res.status(200).json(createApiResponse({ message: 'Update order status scaffold ready.', data }));
+  return res.status(200).json(createApiResponse({ message: 'Order status updated successfully.', data }));
 });
 
 export const getOrderTracking = asyncHandler(async (req, res) => {
-  const data = await ordersService.getTracking(req.params.orderId);
+  const data = await ordersService.getTracking(req.params.orderId, req.user);
   return res.status(200).json(createApiResponse({ message: 'Order tracking fetched successfully.', data }));
 });

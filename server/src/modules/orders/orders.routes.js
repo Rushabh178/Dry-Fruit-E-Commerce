@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import { adminOnly, protect } from '../../middlewares/auth.middleware.js';
 import {
+  cancelMyOrder,
   createOrder,
   getOrderById,
   getOrderTracking,
   getOrdersStatus,
+  listAdminOrders,
   listMyOrders,
   updateOrderStatus
 } from './orders.controller.js';
@@ -14,8 +16,10 @@ const ordersRoutes = Router();
 
 ordersRoutes.get('/status', getOrdersStatus);
 ordersRoutes.get('/me', protect, listMyOrders);
+ordersRoutes.get('/admin/all', protect, adminOnly, listAdminOrders);
+ordersRoutes.get('/:orderId/tracking', protect, getOrderTracking);
 ordersRoutes.get('/:orderId', protect, getOrderById);
-ordersRoutes.get('/:orderId/tracking', getOrderTracking);
+ordersRoutes.post('/:orderId/cancel', protect, cancelMyOrder);
 ordersRoutes.post('/', protect, ordersValidation.create, createOrder);
 ordersRoutes.patch('/:orderId/status', protect, adminOnly, ordersValidation.updateStatus, updateOrderStatus);
 

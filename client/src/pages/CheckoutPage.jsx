@@ -1,11 +1,18 @@
-import { useMemo, useReducer, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
+import {
+  createAddress,
+  deleteAddress,
+  getAddressBook,
+  updateAddress
+} from '../services/address/addressApi.js';
 import { validateCoupon } from '../services/coupons/couponApi.js';
 import {
   createRazorpayOrder,
+  getPaymentFeeRules,
   loadRazorpayScript,
   reportRazorpayFailure,
   verifyRazorpayPayment
@@ -15,13 +22,15 @@ import { useCart } from '../contexts/CartContext.jsx';
 // ── Address form ─────────────────────────────────────────────────────────────
 
 const INITIAL_FORM = {
-  firstName: '',
-  lastName: '',
+  fullName: '',
   phone: '',
   city: '',
   state: '',
   pincode: '',
-  street: ''
+  street: '',
+  landmark: '',
+  type: 'home',
+  isDefault: false
 };
 
 function formReducer(state, action) {
@@ -29,7 +38,7 @@ function formReducer(state, action) {
 }
 
 function validateForm(form) {
-  const required = ['firstName', 'lastName', 'phone', 'city', 'state', 'pincode', 'street'];
+  const required = ['fullName', 'phone', 'city', 'state', 'pincode', 'street'];
   for (const key of required) {
     if (!form[key]?.trim()) {
       return `Please fill in: ${key.replace(/([A-Z])/g, ' $1').toLowerCase()}`;
@@ -44,8 +53,8 @@ function validateForm(form) {
   return null;
 }
 
-const DELIVERY_FEE = 99;
-const FREE_DELIVERY_THRESHOLD = 1000;
+const DEFAULT_DELIVERY_FEE = 99;
+const DEFAULT_FREE_DELIVERY_THRESHOLD = 1000;
 
 const deliverySlots = [
   'Tomorrow 8AM – 11AM',
@@ -53,21 +62,43 @@ const deliverySlots = [
   'Tomorrow 4PM – 7PM'
 ];
 
+function formatAddressType(type) {
+  if (type === 'office' || type === 'work') return 'Office';
+  if (type === 'other') return 'Other';
+  return 'Home';
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 function CheckoutPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { items, subtotal, clearCart } = useCart();
+  const autoAppliedCouponRef = useRef('');
 
   const [form, dispatchForm] = useReducer(formReducer, INITIAL_FORM);
+  const [savedAddresses, setSavedAddresses] = useState([]);
+  const [selectedAddressId, setSelectedAddressId] = useState('');
+  const [editingAddressId, setEditingAddressId] = useState('');
+  const [addressBookLoading, setAddressBookLoading] = useState(true);
+  const [addressSaving, setAddressSaving] = useState(false);
   const [deliverySlot, setDeliverySlot] = useState(0);
-  const [couponCode, setCouponCode] = useState('');
-  const [couponDiscount, setCouponDiscount] = useState(0);
+  const [couponCodeInput, setCouponCodeInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponApplying, setCouponApplying] = useState(false);
+  const [couponError, setCouponError] = useState('');
   const [isPaying, setIsPaying] = useState(false);
   const [formError, setFormError] = useState('');
+  const [deliveryFeeRules, setDeliveryFeeRules] = useState({
+    deliveryFee: DEFAULT_DELIVERY_FEE,
+    freeDeliveryThreshold: DEFAULT_FREE_DELIVERY_THRESHOLD
+  });
 
-  const deliveryFee = subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
+  const couponDiscount = appliedCoupon?.discount || 0;
+
+  const deliveryFee = subtotal >= Number(deliveryFeeRules.freeDeliveryThreshold || 0)
+    ? 0
+    : Number(deliveryFeeRules.deliveryFee || 0);
   const totalAmount = useMemo(
     () => Math.max(0, subtotal + deliveryFee - couponDiscount),
     [subtotal, deliveryFee, couponDiscount]
@@ -80,20 +111,221 @@ function CheckoutPage() {
     };
   }
 
-  const applyCoupon = async () => {
-    if (!couponCode.trim()) return;
-    setCouponApplying(true);
+  const selectedAddress = useMemo(
+    () => savedAddresses.find((address) => String(address._id) === String(selectedAddressId)) || null,
+    [savedAddresses, selectedAddressId]
+  );
+
+  const hydrateFormFromAddress = (address) => {
+    dispatchForm({ field: 'fullName', value: address.fullName || '' });
+    dispatchForm({ field: 'phone', value: address.phone || '' });
+    dispatchForm({ field: 'city', value: address.city || '' });
+    dispatchForm({ field: 'state', value: address.state || '' });
+    dispatchForm({ field: 'pincode', value: address.pincode || '' });
+    dispatchForm({ field: 'street', value: address.street || '' });
+    dispatchForm({ field: 'landmark', value: address.landmark || '' });
+    dispatchForm({ field: 'type', value: address.type || 'home' });
+    dispatchForm({ field: 'isDefault', value: Boolean(address.isDefault) });
+  };
+
+  const fetchAddressBook = async () => {
     try {
-      const data = await validateCoupon(couponCode.trim(), subtotal + deliveryFee);
-      setCouponDiscount(data.discount || 0);
+      const data = await getAddressBook();
+      const addresses = data.addresses || [];
+      setSavedAddresses(addresses);
+
+      if (addresses.length === 0) {
+        setSelectedAddressId('');
+        return;
+      }
+
+      const defaultAddress = addresses.find((address) => address.isDefault) || addresses[0];
+      setSelectedAddressId(String(defaultAddress._id));
+      hydrateFormFromAddress(defaultAddress);
+    } catch (_error) {
+      setSavedAddresses([]);
+    } finally {
+      setAddressBookLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAddressBook();
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+
+    getPaymentFeeRules()
+      .then((rules) => {
+        if (!mounted || !rules) return;
+        setDeliveryFeeRules({
+          deliveryFee: Number(rules.deliveryFee ?? DEFAULT_DELIVERY_FEE),
+          freeDeliveryThreshold: Number(rules.freeDeliveryThreshold ?? DEFAULT_FREE_DELIVERY_THRESHOLD)
+        });
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setDeliveryFeeRules({
+          deliveryFee: DEFAULT_DELIVERY_FEE,
+          freeDeliveryThreshold: DEFAULT_FREE_DELIVERY_THRESHOLD
+        });
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleSelectAddress = (address) => {
+    setSelectedAddressId(String(address._id));
+    setEditingAddressId('');
+    hydrateFormFromAddress(address);
+    setFormError('');
+  };
+
+  const handleEditAddress = (address) => {
+    setEditingAddressId(String(address._id));
+    setSelectedAddressId(String(address._id));
+    hydrateFormFromAddress(address);
+    setFormError('');
+  };
+
+  const startNewAddress = () => {
+    setEditingAddressId('');
+    setSelectedAddressId('');
+    Object.entries(INITIAL_FORM).forEach(([field, value]) => {
+      dispatchForm({ field, value });
+    });
+    setFormError('');
+  };
+
+  const handleDeleteAddress = async (addressId) => {
+    try {
+      const data = await deleteAddress(addressId);
+      const addresses = data.addresses || [];
+      setSavedAddresses(addresses);
+
+      if (addresses.length === 0) {
+        setSelectedAddressId('');
+        setEditingAddressId('');
+      } else {
+        const defaultAddress = addresses.find((address) => address.isDefault) || addresses[0];
+        setSelectedAddressId(String(defaultAddress._id));
+        hydrateFormFromAddress(defaultAddress);
+      }
+
+      toast.success('Address deleted.');
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Unable to delete address.');
+    }
+  };
+
+  const saveAddress = async () => {
+    const payload = {
+      fullName: form.fullName.trim(),
+      phone: form.phone.trim(),
+      pincode: form.pincode.trim(),
+      city: form.city.trim(),
+      state: form.state.trim(),
+      street: form.street.trim(),
+      landmark: form.landmark.trim(),
+      type: form.type,
+      isDefault: Boolean(form.isDefault)
+    };
+
+    const data = editingAddressId
+      ? await updateAddress(editingAddressId, payload)
+      : await createAddress(payload);
+
+    const addresses = data.addresses || [];
+    setSavedAddresses(addresses);
+
+    const selected =
+      addresses.find((address) => String(address._id) === String(editingAddressId || selectedAddressId)) ||
+      addresses.find((address) => address.isDefault) ||
+      addresses[addresses.length - 1];
+
+    if (selected) {
+      setSelectedAddressId(String(selected._id));
+      setEditingAddressId('');
+      hydrateFormFromAddress(selected);
+    }
+
+    return selected || null;
+  };
+
+  const saveAddressAfterOrder = async () => {
+    setAddressSaving(true);
+    try {
+      const shouldPersist = !selectedAddress || editingAddressId;
+      if (shouldPersist) {
+        await saveAddress();
+      }
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Could not save address to address book.');
+    } finally {
+      setAddressSaving(false);
+    }
+  };
+
+  const checkoutAddressPayload = {
+    fullName: form.fullName.trim(),
+    phone: form.phone.trim(),
+    pincode: form.pincode.trim(),
+    city: form.city.trim(),
+    state: form.state.trim(),
+    street: form.street.trim(),
+    landmark: form.landmark.trim(),
+    type: form.type
+  };
+
+  const applyCoupon = async (codeOverride) => {
+    const nextCode = String(codeOverride || couponCodeInput).trim();
+    if (!nextCode || appliedCoupon) return;
+    setCouponApplying(true);
+    setCouponError('');
+    try {
+      const data = await validateCoupon(nextCode, subtotal + deliveryFee);
+      setAppliedCoupon({
+        code: data.code,
+        discount: data.discount || 0,
+        finalTotal: data.finalTotal
+      });
+      setCouponCodeInput(data.code);
       toast.success(`${data.code} applied — saved ₹${data.discount}`);
     } catch (error) {
-      setCouponDiscount(0);
-      toast.error(error?.response?.data?.message || 'Invalid coupon code');
+      setAppliedCoupon(null);
+      const message = error?.response?.data?.message || 'Invalid coupon code';
+      setCouponError(message);
+      toast.error(message);
     } finally {
       setCouponApplying(false);
     }
   };
+
+  const removeCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponError('');
+    setCouponCodeInput('');
+    autoAppliedCouponRef.current = '';
+    if (searchParams.get('coupon')) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('coupon');
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
+
+  useEffect(() => {
+    const couponFromQuery = String(searchParams.get('coupon') || '').trim().toUpperCase();
+    if (!couponFromQuery || couponApplying || appliedCoupon || autoAppliedCouponRef.current === couponFromQuery) {
+      return;
+    }
+
+    autoAppliedCouponRef.current = couponFromQuery;
+    setCouponCodeInput(couponFromQuery);
+    applyCoupon(couponFromQuery);
+  }, [searchParams, couponApplying, appliedCoupon, subtotal, deliveryFee]);
 
   const handlePayment = async () => {
     // Validate form first
@@ -121,7 +353,14 @@ function CheckoutPage() {
 
       const order = await createRazorpayOrder({
         amount: totalAmount,
-        currency: 'INR'
+        currency: 'INR',
+        couponCode: appliedCoupon?.code || null,
+        deliveryFee,
+        address: checkoutAddressPayload,
+        items: items.map((item) => ({
+          productId: item.backendProductId || item.id,
+          quantity: item.quantity
+        }))
       });
 
       const razorpayKey = import.meta.env.VITE_RAZORPAY_KEY_ID || order.keyId;
@@ -137,7 +376,7 @@ function CheckoutPage() {
         name: 'NutriGold Dry Fruits',
         description: `${items.length} item${items.length !== 1 ? 's' : ''} — Premium dry fruits`,
         prefill: {
-          name: `${form.firstName} ${form.lastName}`.trim(),
+          name: form.fullName,
           contact: form.phone
         },
         notes: {
@@ -146,7 +385,11 @@ function CheckoutPage() {
         },
         handler: async (response) => {
           try {
-            const verified = await verifyRazorpayPayment(response);
+            const verified = await verifyRazorpayPayment({
+              ...response,
+              couponCode: appliedCoupon?.code || undefined
+            });
+            await saveAddressAfterOrder();
             clearCart();
             navigate('/payment/success', {
               replace: true,
@@ -154,7 +397,7 @@ function CheckoutPage() {
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 amount: totalAmount,
-                itemCount: items.length,
+                  itemCount: items.length,
                 recordId: verified?.recordId
               }
             });
@@ -180,6 +423,7 @@ function CheckoutPage() {
         try {
           await reportRazorpayFailure({
             reason: response?.error?.reason || 'payment_failed',
+            razorpayOrderId: response?.error?.metadata?.order_id,
             metadata: response?.error ?? null
           });
         } catch (_) { /* non-critical */ }
@@ -257,10 +501,73 @@ function CheckoutPage() {
             className="rounded-[24px] border border-white/80 bg-white/85 p-4 shadow-premium sm:p-6"
           >
             <h2 className="text-xl font-semibold text-brand-900 sm:text-2xl">Delivery Address</h2>
+
+            {addressBookLoading ? (
+              <div className="mt-3 h-20 animate-pulse rounded-2xl bg-brand-50" />
+            ) : savedAddresses.length > 0 ? (
+              <div className="mt-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-brand-700">Saved Addresses</p>
+                  <button
+                    type="button"
+                    onClick={startNewAddress}
+                    className="rounded-full border border-brand-200 bg-white px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-brand-700"
+                  >
+                    Add New Address
+                  </button>
+                </div>
+                <div className="grid gap-2">
+                  {savedAddresses.map((address) => (
+                    <article
+                      key={address._id}
+                      className={`rounded-2xl border p-3 transition ${
+                        String(selectedAddressId) === String(address._id)
+                          ? 'border-brand-300 bg-brand-50'
+                          : 'border-brand-100 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAddress(address)}
+                          className="flex-1 text-left"
+                        >
+                          <p className="text-sm font-semibold text-brand-900">
+                            {address.fullName} · {formatAddressType(address.type)}
+                            {address.isDefault ? ' (Default)' : ''}
+                          </p>
+                          <p className="mt-1 text-xs text-stone-600">
+                            {address.street}, {address.landmark ? `${address.landmark}, ` : ''}{address.city}, {address.state} - {address.pincode}
+                          </p>
+                          <p className="mt-1 text-xs text-stone-600">Phone: {address.phone}</p>
+                        </button>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleEditAddress(address)}
+                            className="rounded-full border border-brand-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-700"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAddress(address._id)}
+                            className="rounded-full border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {[
-                { label: 'First Name', field: 'firstName', type: 'text' },
-                { label: 'Last Name',  field: 'lastName',  type: 'text' },
+                { label: 'Full Name',  field: 'fullName',  type: 'text' },
                 { label: 'Phone',      field: 'phone',     type: 'tel'  },
                 { label: 'City',       field: 'city',      type: 'text' },
                 { label: 'State',      field: 'state',     type: 'text' },
@@ -279,8 +586,34 @@ function CheckoutPage() {
                 </label>
               ))}
             </div>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm font-medium text-stone-700">
+                <span>Landmark</span>
+                <input
+                  type="text"
+                  value={form.landmark}
+                  onChange={setField('landmark')}
+                  placeholder="Near park, mall, etc"
+                  className="h-11 w-full rounded-2xl border border-brand-200 bg-brand-50/50 px-3 text-sm text-brand-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+                />
+              </label>
+              <label className="space-y-1 text-sm font-medium text-stone-700">
+                <span>Address Type</span>
+                <select
+                  value={form.type}
+                  onChange={setField('type')}
+                  className="h-11 w-full rounded-2xl border border-brand-200 bg-brand-50/50 px-3 text-sm text-brand-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+                >
+                  <option value="home">Home</option>
+                  <option value="office">Office</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+            </div>
+
             <label className="mt-3 block space-y-1 text-sm font-medium text-stone-700">
-              <span>Street / Landmark <span className="text-rose-500">*</span></span>
+              <span>Street Address <span className="text-rose-500">*</span></span>
               <textarea
                 rows={3}
                 value={form.street}
@@ -289,6 +622,40 @@ function CheckoutPage() {
                 className="w-full rounded-2xl border border-brand-200 bg-brand-50/50 px-3 py-2.5 text-sm text-brand-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
               />
             </label>
+
+            <label className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-stone-700">
+              <input
+                type="checkbox"
+                checked={Boolean(form.isDefault)}
+                onChange={(event) => dispatchForm({ field: 'isDefault', value: event.target.checked })}
+                className="h-4 w-4 accent-brand-700"
+              />
+              Save as default address
+            </label>
+
+            <div className="mt-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const validationError = validateForm(form);
+                    if (validationError) {
+                      setFormError(validationError);
+                      return;
+                    }
+
+                    await saveAddress();
+                    toast.success(editingAddressId ? 'Address updated.' : 'Address saved.');
+                  } catch (error) {
+                    toast.error(error?.response?.data?.message || 'Unable to save address.');
+                  }
+                }}
+                disabled={addressSaving}
+                className="min-h-11 rounded-full border border-brand-200 bg-white px-4 py-2 text-sm font-semibold text-brand-800 transition hover:bg-brand-50 disabled:opacity-60"
+              >
+                {editingAddressId ? 'Update Address' : 'Save Address'}
+              </button>
+            </div>
           </motion.article>
 
           {/* Delivery slot */}
@@ -369,7 +736,7 @@ function CheckoutPage() {
             </div>
             {couponDiscount > 0 && (
               <div className="flex justify-between font-medium text-emerald-700">
-                <span>Coupon ({couponCode})</span>
+                <span>Coupon ({appliedCoupon?.code})</span>
                 <span>−₹{couponDiscount.toLocaleString('en-IN')}</span>
               </div>
             )}
@@ -384,25 +751,32 @@ function CheckoutPage() {
           <div className="flex gap-2">
             <input
               type="text"
-              value={couponCode}
-              onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+              value={appliedCoupon?.code || couponCodeInput}
+              onChange={(e) => setCouponCodeInput(e.target.value.toUpperCase())}
               onKeyDown={(e) => e.key === 'Enter' && applyCoupon()}
               placeholder="Coupon code"
+              disabled={Boolean(appliedCoupon)}
               className="h-11 flex-1 rounded-full border border-brand-200 bg-brand-50/60 px-4 text-sm uppercase tracking-wider outline-none transition focus:border-brand-400 focus:ring-1 focus:ring-brand-200"
             />
             <button
               type="button"
-              onClick={applyCoupon}
-              disabled={couponApplying || !couponCode.trim()}
+              onClick={appliedCoupon ? removeCoupon : applyCoupon}
+              disabled={couponApplying || (!appliedCoupon && !couponCodeInput.trim())}
               className="h-11 rounded-full border border-brand-200 bg-white px-4 text-sm font-semibold text-brand-800 transition hover:bg-brand-50 disabled:opacity-60"
             >
-              {couponApplying ? '…' : 'Apply'}
+              {couponApplying ? '…' : appliedCoupon ? 'Remove' : 'Apply'}
             </button>
           </div>
 
-          {subtotal < FREE_DELIVERY_THRESHOLD && (
+          {couponError && !appliedCoupon && (
+            <p className="text-xs font-medium text-rose-600" role="alert">
+              {couponError}
+            </p>
+          )}
+
+          {subtotal < Number(deliveryFeeRules.freeDeliveryThreshold || 0) && (
             <p className="text-center text-xs text-stone-400">
-              Add ₹{(FREE_DELIVERY_THRESHOLD - subtotal).toLocaleString('en-IN')} more for free delivery
+              Add ₹{(Number(deliveryFeeRules.freeDeliveryThreshold || 0) - subtotal).toLocaleString('en-IN')} more for free delivery
             </p>
           )}
 

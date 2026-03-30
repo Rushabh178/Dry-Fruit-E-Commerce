@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { Link } from 'react-router-dom';
-import httpClient from '../../services/api/httpClient.js';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../contexts/AuthContext.jsx';
+import { signInWithGooglePopup } from '../../services/auth/firebaseAuth.js';
 
 const initialValues = {
 	email: '',
@@ -28,9 +29,14 @@ function validate(values) {
 }
 
 function Login() {
+	const navigate = useNavigate();
+	const location = useLocation();
+	const { login, loginWithGoogle } = useAuth();
+	const [rememberMe, setRememberMe] = useState(true);
 	const [values, setValues] = useState(initialValues);
 	const [errors, setErrors] = useState({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
+	const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
 	const handleChange = (event) => {
 		const { name, value } = event.target;
@@ -58,19 +64,59 @@ function Login() {
 		setIsSubmitting(true);
 
 		try {
-			// Axios integration placeholder.
-			// Uncomment this call when backend auth logic is ready:
-			// await httpClient.post('/auth/login', {
-			//   email: values.email,
-			//   password: values.password
-			// });
+			await login({
+				email: values.email,
+				password: values.password
+			}, { rememberMe });
 
-			await new Promise((resolve) => setTimeout(resolve, 1100));
-			toast.success('Login UI validated. Backend auth hookup pending.');
-		} catch (_error) {
-			toast.error('Unable to sign in right now. Please try again.');
+			toast.success('Signed in successfully.');
+			const nextPath = location.state?.from?.pathname || '/';
+			navigate(nextPath, { replace: true });
+		} catch (error) {
+			toast.error(error?.response?.data?.message || error?.message || 'Unable to sign in right now. Please try again.');
 		} finally {
 			setIsSubmitting(false);
+		}
+	};
+
+	const handleGoogleLogin = async () => {
+		setIsGoogleLoading(true);
+		try {
+			const googleAuthPayload = await signInWithGooglePopup();
+			const session = await loginWithGoogle(googleAuthPayload, { rememberMe });
+
+			toast.success(`Welcome ${session.user?.fullName || 'back'}!`);
+			const nextPath = location.state?.from?.pathname || '/';
+			navigate(nextPath, { replace: true });
+		} catch (error) {
+			if (error?.code === 'auth/popup-closed-by-user') {
+				toast('Google sign-in cancelled.', { icon: 'ℹ️' });
+				return;
+			}
+
+			if (error?.code === 'firebase/config-missing') {
+				toast.error('Firebase auth is not configured. Set Firebase env variables.');
+				return;
+			}
+
+			if (error?.code === 'firebase/config-placeholder') {
+				toast.error('Firebase env values are placeholders. Add real VITE_FIREBASE_* values.');
+				return;
+			}
+
+			if (error?.code === 'firebase/configuration-not-found') {
+				toast.error('Firebase project/auth config not found for this API key. Check Firebase Console setup.');
+				return;
+			}
+
+			if (error?.response?.status === 404) {
+				toast.error('Google auth callback endpoint is not available on backend yet (/auth/google).');
+				return;
+			}
+
+			toast.error(error?.response?.data?.message || error?.message || 'Unable to sign in with Google right now.');
+		} finally {
+			setIsGoogleLoading(false);
 		}
 	};
 
@@ -79,7 +125,7 @@ function Login() {
 			initial={{ opacity: 0, y: 18 }}
 			animate={{ opacity: 1, y: 0 }}
 			transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-			className="mx-auto w-full max-w-md pb-20"
+			className="mx-auto w-full max-w-md pb-24"
 			aria-labelledby="customer-login-title"
 		>
 			<div className="premium-shell overflow-hidden rounded-[28px] p-4 sm:p-5">
@@ -95,7 +141,28 @@ function Login() {
 					</p>
 				</div>
 
-				<form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4 rounded-[24px] bg-white/85 p-4 sm:p-5">
+				<form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4 rounded-[24px] bg-white/88 p-4 sm:p-5">
+					<motion.button
+						type="button"
+						onClick={handleGoogleLogin}
+						disabled={isGoogleLoading || isSubmitting}
+						whileTap={{ scale: 0.98 }}
+						whileHover={{ y: -1 }}
+						className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-brand-200 bg-white px-4 text-sm font-semibold text-brand-900 transition hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-70"
+					>
+						<svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
+							<path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.8-6-6.2s2.7-6.2 6-6.2c1.9 0 3.2.8 4 1.5l2.7-2.6C17 2.9 14.7 2 12 2 6.9 2 2.8 6.4 2.8 11.8S6.9 21.6 12 21.6c6.9 0 8.6-5 8.6-7.6 0-.5 0-.9-.1-1.2H12z" />
+						</svg>
+						{isGoogleLoading ? 'Connecting Google...' : 'Continue with Google'}
+					</motion.button>
+
+					<div className="relative py-1">
+						<div className="h-px w-full bg-brand-100" />
+						<span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-stone-500">
+							or
+						</span>
+					</div>
+
 					<div className="space-y-1.5">
 						<label htmlFor="email" className="text-sm font-semibold text-brand-900">
 							Email
@@ -120,9 +187,14 @@ function Login() {
 					</div>
 
 					<div className="space-y-1.5">
-						<label htmlFor="password" className="text-sm font-semibold text-brand-900">
-							Password
-						</label>
+						<div className="flex items-center justify-between gap-3">
+							<label htmlFor="password" className="text-sm font-semibold text-brand-900">
+								Password
+							</label>
+							<Link to="/forgot-password" className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+								Forgot password?
+							</Link>
+						</div>
 						<input
 							id="password"
 							name="password"
@@ -142,9 +214,19 @@ function Login() {
 						) : null}
 					</div>
 
+					<label className="flex items-center gap-2 text-sm text-stone-700">
+						<input
+							type="checkbox"
+							checked={rememberMe}
+							onChange={(event) => setRememberMe(event.target.checked)}
+							className="h-4 w-4 rounded border-brand-300 text-brand-700 focus:ring-brand-500"
+						/>
+						<span>Remember me on this device</span>
+					</label>
+
 					<motion.button
 						type="submit"
-						disabled={isSubmitting}
+						disabled={isSubmitting || isGoogleLoading}
 						whileTap={{ scale: 0.98 }}
 						className="mt-2 inline-flex min-h-12 w-full items-center justify-center rounded-full bg-brand-800 px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:opacity-70"
 					>

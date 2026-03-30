@@ -34,7 +34,7 @@ function ProtectedAdminRoute() {
   const payload = decodeJwtPayload(token);
   const role = payload?.role;
 
-  if (role !== 'admin') {
+  if (!['admin', 'superadmin'].includes(role)) {
     return <Navigate to={LOGIN_PATH} replace state={{ from: location }} />;
   }
 
