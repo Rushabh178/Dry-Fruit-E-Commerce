@@ -10,10 +10,6 @@ import { WishlistProvider } from './contexts/WishlistContext.jsx';
 import './styles/globals.css';
 
 function AppRoot() {
-  if (import.meta.env.DEV) {
-    return <App />;
-  }
-
   return (
     <ErrorBoundary>
       <App />
@@ -22,39 +18,37 @@ function AppRoot() {
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <AuthProvider>
-      <CartProvider>
-        <WishlistProvider>
-          <BrowserRouter
-            future={{
-              v7_startTransition: true,
-              v7_relativeSplatPath: true
-            }}
-          >
-            <AppRoot />
-          </BrowserRouter>
-          <Toaster
-            position="top-right"
-            toastOptions={{
-              style: {
-                borderRadius: '14px',
-                border: '1px solid rgba(113, 72, 31, 0.2)',
-                background: '#fff9ef',
-                color: '#38220f'
-              },
-              duration: 3500,
-              success: {
-                iconTheme: { primary: '#5a7a47', secondary: '#fff' }
-              },
-              error: {
-                duration: 5000,
-                iconTheme: { primary: '#c0392b', secondary: '#fff' }
-              }
-            }}
-          />
-        </WishlistProvider>
-      </CartProvider>
-    </AuthProvider>
-  </React.StrictMode>
+  <AuthProvider>
+    <CartProvider>
+      <WishlistProvider>
+        <BrowserRouter
+          future={{
+            v7_startTransition: true,
+            v7_relativeSplatPath: true
+          }}
+        >
+          <AppRoot />
+        </BrowserRouter>
+        <Toaster
+          position="top-right"
+          toastOptions={{
+            style: {
+              borderRadius: '14px',
+              border: '1px solid rgba(113, 72, 31, 0.2)',
+              background: '#fff9ef',
+              color: '#38220f'
+            },
+            duration: 3500,
+            success: {
+              iconTheme: { primary: '#5a7a47', secondary: '#fff' }
+            },
+            error: {
+              duration: 5000,
+              iconTheme: { primary: '#c0392b', secondary: '#fff' }
+            }
+          }}
+        />
+      </WishlistProvider>
+    </CartProvider>
+  </AuthProvider>
 );

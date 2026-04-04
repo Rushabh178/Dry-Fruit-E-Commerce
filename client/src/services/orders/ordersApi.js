@@ -1,4 +1,16 @@
+import axios from 'axios';
 import httpClient from '../api/httpClient.js';
+
+const adminOrdersClient = axios.create({
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1',
+  withCredentials: true,
+  timeout: 15000
+});
+
+function getAdminAuthHeaders() {
+  const token = localStorage.getItem('admin_access_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export async function listMyOrders() {
   const response = await httpClient.get('/orders/me');
@@ -6,12 +18,18 @@ export async function listMyOrders() {
 }
 
 export async function listAdminOrders() {
-  const response = await httpClient.get('/orders/admin/all');
+  const response = await adminOrdersClient.get('/orders/admin/all', {
+    headers: getAdminAuthHeaders()
+  });
   return response.data?.data || [];
 }
 
 export async function updateOrderStatus(orderId, orderStatus) {
-  const response = await httpClient.patch(`/orders/${orderId}/status`, { orderStatus });
+  const response = await adminOrdersClient.patch(
+    `/orders/${orderId}/status`,
+    { orderStatus },
+    { headers: getAdminAuthHeaders() }
+  );
   return response.data?.data;
 }
 

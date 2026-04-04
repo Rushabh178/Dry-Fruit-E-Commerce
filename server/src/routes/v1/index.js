@@ -6,6 +6,7 @@ import couponsRoutes from '../../modules/coupons/coupons.routes.js';
 import ordersRoutes from '../../modules/orders/orders.routes.js';
 import paymentsRoutes from '../../modules/payments/payments.routes.js';
 import productsRoutes from '../../modules/products/products.routes.js';
+import siteRoutes from '../../modules/site/site.routes.js';
 import usersRoutes from '../../modules/users/users.routes.js';
 import wishlistRoutes from '../../modules/wishlist/wishlist.routes.js';
 
@@ -27,5 +28,6 @@ v1Router.use('/payments', paymentsRoutes);
 v1Router.use('/users', usersRoutes);
 v1Router.use('/admin', adminRoutes);
 v1Router.use('/wishlist', wishlistRoutes);
+v1Router.use('/site', siteRoutes);
 
 export default v1Router;

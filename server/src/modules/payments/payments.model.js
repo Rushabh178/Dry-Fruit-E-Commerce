@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 const paymentSchema = new mongoose.Schema(
   {
     razorpayOrderId:   { type: String, required: true, unique: true, index: true },
-    razorpayPaymentId: { type: String, unique: true, sparse: true, index: true },
+    razorpayPaymentId: { type: String, default: '', trim: true },
     amount:   { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'INR', trim: true },
     status:   { type: String, enum: ['created', 'captured', 'failed', 'expired'], default: 'created' },
@@ -23,6 +23,16 @@ const paymentSchema = new mongoose.Schema(
     refundProcessedAt: { type: Date, default: null }
   },
   { timestamps: true }
+);
+
+paymentSchema.index(
+  { razorpayPaymentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      razorpayPaymentId: { $type: 'string', $gt: '' }
+    }
+  }
 );
 
 const Payment = mongoose.models.Payment || mongoose.model('Payment', paymentSchema);

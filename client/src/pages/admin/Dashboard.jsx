@@ -12,56 +12,44 @@ import {
   exportAdminSalesReport,
   getAdminDashboardMetrics,
   getAdminInventoryAlerts,
-  getAdminPaymentReconciliation
+  getAdminPaymentReconciliation,
+  listAdminOrdersWithAuth,
+  listAdminUsers,
+  updateAdminOrderStatus
 } from '../../services/admin/adminDashboardApi.js';
 import { listAdminProducts, updateAdminProduct } from '../../services/products/adminProductsApi.js';
 
-// ── Static demo data ────────────────────────────────────────────────────────
+// ── Constants ─────────────────────────────────────────────────────────────────
 
-const ORDER_STATUSES = ['Pending', 'Processing', 'Packed', 'Shipped', 'Delivered', 'Cancelled'];
-
-const INITIAL_ORDERS = [
-  { id: '#ORD-1095', customer: 'Aarav Patel',  date: '12 Jul 2025', total: '₹6,200', payment: 'Card', status: 'Processing' },
-  { id: '#ORD-1094', customer: 'Nisha Rao',    date: '12 Jul 2025', total: '₹4,500', payment: 'UPI',  status: 'Packed'     },
-  { id: '#ORD-1093', customer: 'Rohan Shah',   date: '11 Jul 2025', total: '₹8,900', payment: 'Card', status: 'Delivered'  },
-  { id: '#ORD-1092', customer: 'Priya Menon',  date: '11 Jul 2025', total: '₹1,950', payment: 'UPI',  status: 'Pending'    },
-  { id: '#ORD-1091', customer: 'Vikram Singh', date: '10 Jul 2025', total: '₹7,800', payment: 'Card', status: 'Shipped'    },
-  { id: '#ORD-1090', customer: 'Meera Joshi',  date: '10 Jul 2025', total: '₹3,200', payment: 'COD',  status: 'Cancelled'  },
-];
-
-const USERS = [
-  { name: 'Zara Khan',   email: 'zara@example.com',  joined: 'Nov 2023', orders: 21, spent: '₹89,200', tier: 'Platinum' },
-  { name: 'Aria Mehta',  email: 'aria@example.com',  joined: 'Jan 2024', orders: 16, spent: '₹61,800', tier: 'Gold'     },
-  { name: 'Riya Joshi',  email: 'riya@example.com',  joined: 'Feb 2024', orders: 12, spent: '₹44,500', tier: 'Gold'     },
-  { name: 'Kabir Rao',   email: 'kabir@example.com', joined: 'Mar 2024', orders: 8,  spent: '₹28,400', tier: 'Silver'   },
-  { name: 'Dev Sharma',  email: 'dev@example.com',   joined: 'May 2025', orders: 3,  spent: '₹8,700',  tier: 'Bronze'   },
-];
-
-const ACTIVITY_FEED = [
-  { time: '2 min ago',  text: 'Order #ORD-1095 status → Processing',  type: 'order'   },
-  { time: '18 min ago', text: 'New customer Riya Joshi registered',    type: 'user'    },
-  { time: '34 min ago', text: '"Persian Saffron 2g" stock set to 0',   type: 'product' },
-  { time: '1 hr ago',   text: 'Order #ORD-1094 packed for dispatch',   type: 'order'   },
-  { time: '2 hr ago',   text: 'Inventory alert: Pistachio low stock',  type: 'alert'   },
-  { time: '3 hr ago',   text: 'Coupon GOLD20 created (20% off)',        type: 'coupon'  },
-];
+const ORDER_STATUSES = ['Placed', 'Confirmed', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'];
 
 // ── Style maps ───────────────────────────────────────────────────────────────
 
 const STATUS_CLS = {
-  Pending:         'bg-amber-50   border-amber-200  text-amber-700',
-  Processing:      'bg-blue-50    border-blue-200   text-blue-700',
-  Packed:          'bg-indigo-50  border-indigo-200 text-indigo-700',
-  Shipped:         'bg-purple-50  border-purple-200 text-purple-700',
-  Delivered:       'bg-emerald-50 border-emerald-200 text-emerald-700',
-  Cancelled:       'bg-red-50     border-red-200    text-red-700',
-  Active:          'bg-emerald-50 border-emerald-200 text-emerald-700',
-  'Low Stock':     'bg-amber-50   border-amber-200  text-amber-700',
-  'Out of Stock':  'bg-red-50     border-red-200    text-red-700',
-  Platinum:        'bg-slate-100  border-slate-300  text-slate-700',
-  Gold:            'bg-yellow-50  border-yellow-300 text-yellow-700',
-  Silver:          'bg-stone-100  border-stone-300  text-stone-600',
-  Bronze:          'bg-orange-50  border-orange-200 text-orange-700',
+  // order statuses (server)
+  Placed:              'bg-sky-50     border-sky-200    text-sky-700',
+  Confirmed:           'bg-blue-50    border-blue-200   text-blue-700',
+  Packed:              'bg-indigo-50  border-indigo-200 text-indigo-700',
+  Shipped:             'bg-purple-50  border-purple-200 text-purple-700',
+  'Out for Delivery':  'bg-violet-50  border-violet-200 text-violet-700',
+  Delivered:           'bg-emerald-50 border-emerald-200 text-emerald-700',
+  Cancelled:           'bg-red-50     border-red-200    text-red-700',
+  // legacy / fallback
+  Pending:             'bg-amber-50   border-amber-200  text-amber-700',
+  Processing:          'bg-blue-50    border-blue-200   text-blue-700',
+  // product states
+  Active:              'bg-emerald-50 border-emerald-200 text-emerald-700',
+  Inactive:            'bg-stone-100  border-stone-200  text-stone-600',
+  'Low Stock':         'bg-amber-50   border-amber-200  text-amber-700',
+  'Out of Stock':      'bg-red-50     border-red-200    text-red-700',
+  // coupon states
+  Expired:             'bg-red-50     border-red-200    text-red-700',
+  Depleted:            'bg-stone-50   border-stone-200  text-stone-600',
+  // legacy tier badges (unused but harmless)
+  Platinum:            'bg-slate-100  border-slate-300  text-slate-700',
+  Gold:                'bg-yellow-50  border-yellow-300 text-yellow-700',
+  Silver:              'bg-stone-100  border-stone-300  text-stone-600',
+  Bronze:              'bg-orange-50  border-orange-200 text-orange-700',
 };
 
 const SEVERITY_CLS = {
@@ -129,6 +117,23 @@ function formatSignedCurrency(value) {
   return `${sign}₹${Math.abs(amount).toLocaleString('en-IN')}`;
 }
 
+function getPaymentDisplayLabel(order) {
+  if (typeof order?.paymentMethod === 'string' && order.paymentMethod.trim()) {
+    return order.paymentMethod;
+  }
+
+  const payment = order?.payment;
+  if (payment && typeof payment === 'object') {
+    if (payment.status === 'captured') return 'Paid';
+    if (payment.status === 'created') return 'Pending';
+    if (payment.status === 'failed') return 'Failed';
+    if (payment.status === 'expired') return 'Expired';
+    if (payment.razorpayPaymentId) return 'Razorpay';
+  }
+
+  return '—';
+}
+
 function getProductStatus(product) {
   if (Number(product.stock) < 1) return 'Out of Stock';
   if (Number(product.stock) < 20) return 'Low Stock';
@@ -157,8 +162,14 @@ function SectionCard({ title, action, children }) {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminDashboard() {
-  const [orders, setOrders] = useState(INITIAL_ORDERS);
+  const [orders, setOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState('');
+  const [orderStatusSaving, setOrderStatusSaving] = useState(null);
   const [editingOrder, setEditingOrder] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [usersError, setUsersError] = useState('');
   const [products, setProducts] = useState([]);
   const [dashboardMetrics, setDashboardMetrics] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
@@ -187,6 +198,44 @@ export default function AdminDashboard() {
   const [reconciliationError, setReconciliationError] = useState('');
   const [reportExporting, setReportExporting] = useState('');
   const [reportError, setReportError] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+
+    listAdminOrdersWithAuth()
+      .then((data) => {
+        if (!mounted) return;
+        setOrders(Array.isArray(data) ? data.slice(0, 10) : []);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setOrdersError('Unable to load orders.');
+      })
+      .finally(() => {
+        if (mounted) setOrdersLoading(false);
+      });
+
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+
+    listAdminUsers()
+      .then((data) => {
+        if (!mounted) return;
+        setUsers(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setUsersError('Unable to load customers.');
+      })
+      .finally(() => {
+        if (mounted) setUsersLoading(false);
+      });
+
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -330,9 +379,22 @@ export default function AdminDashboard() {
     }
   ];
 
-  function handleStatusChange(orderId, newStatus) {
-    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
-    setEditingOrder(null);
+  async function handleStatusChange(orderId, newStatus) {
+    setOrderStatusSaving(orderId);
+    setOrdersError('');
+    try {
+      const updated = await updateAdminOrderStatus(orderId, newStatus);
+      setOrders(prev => prev.map(o =>
+        (o._id === orderId || o.id === orderId)
+          ? { ...o, orderStatus: updated?.orderStatus ?? newStatus }
+          : o
+      ));
+    } catch (error) {
+      setOrdersError(error?.response?.data?.message || 'Unable to update order status.');
+    } finally {
+      setOrderStatusSaving(null);
+      setEditingOrder(null);
+    }
   }
 
   function startProductEdit(product) {
@@ -616,57 +678,75 @@ export default function AdminDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {orders.map(order => (
-                  <tr key={order.id} className="border-b border-brand-50 last:border-0">
-                    <td className="py-3 pr-4 font-bold text-brand-900">{order.id}</td>
-                    <td className="py-3 pr-4 text-stone-700">{order.customer}</td>
-                    <td className="py-3 pr-4 text-xs text-stone-400">{order.date}</td>
-                    <td className="py-3 pr-4 font-semibold text-stone-800">{order.total}</td>
-                    <td className="py-3 pr-4 text-stone-500">{order.payment}</td>
-                    <td className="py-3 pr-4">
-                      {editingOrder === order.id ? (
-                        <select
-                          autoFocus
-                          defaultValue={order.status}
-                          onChange={e => handleStatusChange(order.id, e.target.value)}
-                          onBlur={() => setEditingOrder(null)}
-                          className="rounded-lg border border-brand-200 bg-white px-2 py-1 text-xs text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-300"
-                        >
-                          {ORDER_STATUSES.map(s => <option key={s}>{s}</option>)}
-                        </select>
-                      ) : (
-                        <Badge label={order.status} />
-                      )}
-                    </td>
-                    <td className="py-3">
-                      <button
-                        onClick={() => setEditingOrder(order.id)}
-                        className="rounded-lg border border-brand-200 px-2.5 py-1 text-[11px] font-semibold text-brand-700 transition hover:bg-brand-50 active:scale-95"
-                      >
-                        Update
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {ordersLoading
+                  ? Array.from({ length: 5 }).map((_, index) => <SkeletonRow key={`order-loading-${index}`} cols={7} />)
+                  : orders.length === 0
+                    ? (
+                      <tr>
+                        <td className="py-4 text-sm text-stone-500" colSpan={7}>No orders yet.</td>
+                      </tr>
+                    )
+                    : orders.map(order => {
+                        const orderId = order._id || order.id;
+                        const customerName = order.userId?.name || order.customer || '—';
+                        const orderDate = order.createdAt
+                          ? new Date(order.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+                          : order.date || '—';
+                        const orderTotal = order.totalAmount != null
+                          ? formatCurrency(order.totalAmount)
+                          : order.total || '—';
+                        const paymentMethod = getPaymentDisplayLabel(order);
+                        const orderStatus = order.orderStatus || order.status || '—';
+                        const isSaving = orderStatusSaving === orderId;
+
+                        return (
+                          <tr key={orderId} className="border-b border-brand-50 last:border-0">
+                            <td className="py-3 pr-4 font-bold text-brand-900">
+                              #{String(orderId).slice(-6).toUpperCase()}
+                            </td>
+                            <td className="py-3 pr-4 text-stone-700">{customerName}</td>
+                            <td className="py-3 pr-4 text-xs text-stone-400">{orderDate}</td>
+                            <td className="py-3 pr-4 font-semibold text-stone-800">{orderTotal}</td>
+                            <td className="py-3 pr-4 text-stone-500">{paymentMethod}</td>
+                            <td className="py-3 pr-4">
+                              {editingOrder === orderId ? (
+                                <select
+                                  autoFocus
+                                  defaultValue={orderStatus}
+                                  onChange={e => handleStatusChange(orderId, e.target.value)}
+                                  onBlur={() => !isSaving && setEditingOrder(null)}
+                                  disabled={isSaving}
+                                  className="rounded-lg border border-brand-200 bg-white px-2 py-1 text-xs text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-300 disabled:opacity-70"
+                                >
+                                  {ORDER_STATUSES.map(s => <option key={s}>{s}</option>)}
+                                </select>
+                              ) : (
+                                <Badge label={orderStatus} />
+                              )}
+                            </td>
+                            <td className="py-3">
+                              <button
+                                onClick={() => setEditingOrder(orderId)}
+                                disabled={isSaving}
+                                className="rounded-lg border border-brand-200 px-2.5 py-1 text-[11px] font-semibold text-brand-700 transition hover:bg-brand-50 active:scale-95 disabled:opacity-70"
+                              >
+                                {isSaving ? 'Saving...' : 'Update'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                }
               </tbody>
             </table>
           </div>
+          {!ordersLoading && ordersError ? <p className="mt-3 text-sm text-rose-700">{ordersError}</p> : null}
         </SectionCard>
 
         <SectionCard title="Status Updates">
-          <ol className="space-y-3.5">
-            {ACTIVITY_FEED.map((item, i) => (
-              <li key={i} className="flex gap-3">
-                <span className="mt-0.5 text-base leading-none" aria-hidden="true">
-                  {ACTIVITY_ICON[item.type]}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-sm text-stone-800">{item.text}</p>
-                  <p className="mt-0.5 text-xs text-stone-400">{item.time}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          <p className="rounded-2xl border border-brand-100 bg-brand-50/50 p-3 text-sm text-stone-500">
+            Real-time activity feed coming soon. Visit the Orders and Products pages for live updates.
+          </p>
         </SectionCard>
       </div>
 
@@ -1006,7 +1086,7 @@ export default function AdminDashboard() {
       </SectionCard>
 
       {/* ── Users Table ── */}
-      <SectionCard title="Customer Accounts" action="Export CSV">
+      <SectionCard title="Customer Accounts">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead>
@@ -1014,29 +1094,44 @@ export default function AdminDashboard() {
                 <th className="pb-3 pr-4">Customer</th>
                 <th className="pb-3 pr-4">Email</th>
                 <th className="pb-3 pr-4">Joined</th>
-                <th className="pb-3 pr-4">Orders</th>
-                <th className="pb-3 pr-4">Total Spent</th>
-                <th className="pb-3">Tier</th>
+                <th className="pb-3 pr-4">Role</th>
+                <th className="pb-3">Status</th>
               </tr>
             </thead>
             <tbody>
-              {USERS.map(u => (
-                <tr key={u.email} className="border-b border-brand-50 last:border-0">
-                  <td className="py-3 pr-4">
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={u.name} />
-                      <span className="font-semibold text-brand-900">{u.name}</span>
-                    </div>
-                  </td>
-                  <td className="py-3 pr-4 text-stone-400">{u.email}</td>
-                  <td className="py-3 pr-4 text-xs text-stone-400">{u.joined}</td>
-                  <td className="py-3 pr-4 font-semibold text-stone-800">{u.orders}</td>
-                  <td className="py-3 pr-4 font-semibold text-stone-800">{u.spent}</td>
-                  <td className="py-3"><Badge label={u.tier} /></td>
-                </tr>
-              ))}
+              {usersLoading
+                ? Array.from({ length: 5 }).map((_, index) => <SkeletonRow key={`user-loading-${index}`} cols={5} />)
+                : users.length === 0
+                  ? (
+                    <tr>
+                      <td className="py-4 text-sm text-stone-500" colSpan={5}>No customers yet.</td>
+                    </tr>
+                  )
+                  : users.map(u => (
+                    <tr key={u._id || u.email} className="border-b border-brand-50 last:border-0">
+                      <td className="py-3 pr-4">
+                        <div className="flex items-center gap-2.5">
+                          <Avatar name={u.name || u.email || '?'} />
+                          <span className="font-semibold text-brand-900">{u.name || '—'}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 text-stone-400">{u.email}</td>
+                      <td className="py-3 pr-4 text-xs text-stone-400">
+                        {u.createdAt
+                          ? new Date(u.createdAt).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+                          : '—'
+                        }
+                      </td>
+                      <td className="py-3 pr-4"><Badge label={u.role || 'user'} /></td>
+                      <td className="py-3">
+                        <Badge label={u.isActive === false ? 'Inactive' : 'Active'} />
+                      </td>
+                    </tr>
+                  ))
+              }
             </tbody>
           </table>
+          {!usersLoading && usersError ? <p className="mt-3 text-sm text-rose-700">{usersError}</p> : null}
         </div>
       </SectionCard>
     </motion.div>

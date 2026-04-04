@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { useNavigate } from 'react-router-dom';
-import httpClient from '../../services/api/httpClient.js';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { loginAdmin } from '../../services/admin/adminDashboardApi.js';
 
 const initialForm = {
 	email: '',
@@ -29,6 +29,7 @@ function validate(form) {
 
 function AdminLogin() {
 	const navigate = useNavigate();
+	const location = useLocation();
 	const [form, setForm] = useState(initialForm);
 	const [errors, setErrors] = useState({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
@@ -60,28 +61,24 @@ function AdminLogin() {
 		setIsSubmitting(true);
 
 		try {
-			const response = await httpClient.post('/auth/login', {
+			const session = await loginAdmin({
 				email: form.email.trim().toLowerCase(),
 				password: form.password
 			});
 
-			const token = response?.data?.data?.token;
-			const user = response?.data?.data?.user;
+			const token = session?.token;
+			const user = session?.user;
 
 			if (!token || !user) {
 				throw new Error('Invalid login response.');
 			}
 
-			if (!['admin', 'superadmin'].includes(user.role)) {
-				toast.error('This account does not have admin access.');
-				return;
-			}
-
 			localStorage.setItem('admin_access_token', token);
 			toast.success('Admin login successful.');
-			navigate('/admin/dashboard');
-		} catch (_error) {
-			toast.error('Unable to sign in with admin credentials.');
+			const nextPath = location.state?.from?.pathname || '/admin/dashboard';
+			navigate(nextPath, { replace: true });
+		} catch (error) {
+			toast.error(error?.response?.data?.message || error?.message || 'Unable to sign in with admin credentials.');
 		} finally {
 			setIsSubmitting(false);
 		}
@@ -163,7 +160,8 @@ function AdminLogin() {
 						<a href="/forgot-password" className="font-semibold text-brand-700 hover:text-brand-800">
 							Forgot password?
 						</a>
-					</p>				</form>
+					</p>
+				</form>
 			</div>
 		</motion.section>
 	);

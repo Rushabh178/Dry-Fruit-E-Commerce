@@ -19,6 +19,8 @@ import {
 } from '../services/payments/razorpay.js';
 import { useCart } from '../contexts/CartContext.jsx';
 
+const MONGO_OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
+
 // ── Address form ─────────────────────────────────────────────────────────────
 
 const INITIAL_FORM = {
@@ -281,7 +283,10 @@ function CheckoutPage() {
   };
 
   const applyCoupon = async (codeOverride) => {
-    const nextCode = String(codeOverride || couponCodeInput).trim();
+    const nextCode =
+      typeof codeOverride === 'string'
+        ? codeOverride.trim()
+        : String(couponCodeInput || '').trim();
     if (!nextCode || appliedCoupon) return;
     setCouponApplying(true);
     setCouponError('');
@@ -351,15 +356,37 @@ function CheckoutPage() {
         throw new Error('Could not load Razorpay checkout. Check your connection and try again.');
       }
 
+      const normalizedItems = items.map((item) => {
+        const backendId = String(item.backendProductId || '').trim();
+        const fallbackId = String(item.id || '').trim();
+        const productId = MONGO_OBJECT_ID_REGEX.test(backendId)
+          ? backendId
+          : MONGO_OBJECT_ID_REGEX.test(fallbackId)
+          ? fallbackId
+          : '';
+
+        return {
+          ...item,
+          resolvedProductId: productId
+        };
+      });
+
+      const invalidCartItem = normalizedItems.find((item) => !item.resolvedProductId);
+      if (invalidCartItem) {
+        throw new Error('One or more cart items are outdated. Please remove and add them again before payment.');
+      }
+
       const order = await createRazorpayOrder({
         amount: totalAmount,
         currency: 'INR',
-        couponCode: appliedCoupon?.code || null,
+        couponCode: String(appliedCoupon?.code || '').trim() || undefined,
         deliveryFee,
         address: checkoutAddressPayload,
-        items: items.map((item) => ({
-          productId: item.backendProductId || item.id,
-          quantity: item.quantity
+        items: normalizedItems.map((item) => ({
+          productId: item.resolvedProductId,
+          quantity: item.quantity,
+          variantId: String(item?.selectedVariant?.id || '').trim() || undefined,
+          variantWeight: String(item?.selectedVariant?.weight || '').trim() || undefined
         }))
       });
 
@@ -440,8 +467,15 @@ function CheckoutPage() {
       rzp.open();
     } catch (error) {
       setIsPaying(false);
-      toast.error(error.message || 'Unable to start payment.');
-      setFormError(error.message || 'Unable to start payment. Please try again.');
+      const serverMessage = error?.response?.data?.message;
+      const serverDetails = Array.isArray(error?.response?.data?.details)
+        ? error.response.data.details.join(' ')
+        : '';
+      const fallbackMessage = error?.message || 'Unable to start payment.';
+      const finalMessage = [serverMessage, serverDetails].filter(Boolean).join(' ') || fallbackMessage;
+
+      toast.error(finalMessage);
+      setFormError(finalMessage);
     }
   };
 
@@ -760,7 +794,7 @@ function CheckoutPage() {
             />
             <button
               type="button"
-              onClick={appliedCoupon ? removeCoupon : applyCoupon}
+              onClick={appliedCoupon ? removeCoupon : () => applyCoupon()}
               disabled={couponApplying || (!appliedCoupon && !couponCodeInput.trim())}
               className="h-11 rounded-full border border-brand-200 bg-white px-4 text-sm font-semibold text-brand-800 transition hover:bg-brand-50 disabled:opacity-60"
             >

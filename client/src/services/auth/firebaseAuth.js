@@ -76,10 +76,16 @@ export async function signInWithGooglePopup() {
   try {
     const popupResult = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(popupResult);
-    const idToken = await popupResult.user.getIdToken();
+    // For backend verification with google-auth-library, prefer Google's OIDC idToken.
+    // Firebase user token is a different token shape and may fail audience checks.
+    const googleIdToken = credential?.idToken || null;
+    const firebaseIdToken = await popupResult.user.getIdToken();
+    const idToken = googleIdToken || firebaseIdToken;
 
     return {
       idToken,
+      googleIdToken,
+      firebaseIdToken,
       accessToken: credential?.accessToken || null,
       providerId: popupResult.providerId,
       firebaseUid: popupResult.user.uid,

@@ -23,3 +23,4 @@ const upload = multer({
 });
 
 export const uploadProductImage = upload.single('image');
+export const uploadSiteImage = upload.single('image');

@@ -2,6 +2,9 @@ import mongoose from 'mongoose';
 import Order, { ORDER_STATUSES } from './orders.model.js';
 import Payment from '../payments/payments.model.js';
 import Product from '../products/products.model.js';
+import User from '../users/users.model.js';
+import { sendOrderStatusEmail } from '../../utils/emailService.js';
+import { buildInvoiceFileName, generateInvoicePdf } from '../../utils/invoiceService.js';
 
 const ORDER_FLOW = [
   'Placed',
@@ -132,6 +135,10 @@ function canCustomerCancel(order) {
   return ['Placed', 'Confirmed', 'Packed'].includes(order.orderStatus);
 }
 
+function isAdminViewer(viewer) {
+  return ['admin', 'superadmin'].includes(String(viewer?.role || '').trim().toLowerCase());
+}
+
 function getExpectedDeliveryDate(order) {
   const deliveredEvent = order.trackingHistory.find((item) => item.status === 'Delivered');
   if (deliveredEvent?.time) {
@@ -181,7 +188,26 @@ const ordersService = {
   },
 
   async listForAdmin() {
-    return Order.find({}).sort({ createdAt: -1 }).limit(200).populate('userId', 'name email').lean();
+    const orders = await Order.find({})
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .populate('userId', 'name email')
+      .lean();
+
+    const orderIds = orders.map((o) => o._id);
+    const payments = await Payment.find({ orderId: { $in: orderIds } })
+      .select('orderId status razorpayOrderId razorpayPaymentId couponCode amount refundStatus')
+      .lean();
+
+    const paymentMap = new Map();
+    for (const p of payments) {
+      paymentMap.set(String(p.orderId), p);
+    }
+
+    return orders.map((order) => ({
+      ...order,
+      payment: paymentMap.get(String(order._id)) || null
+    }));
   },
 
   async getById(orderId, viewer) {
@@ -191,7 +217,7 @@ const ordersService = {
       throw createError('Order not found.', 404);
     }
 
-    const isAdmin = viewer?.role === 'admin';
+    const isAdmin = isAdminViewer(viewer);
     if (!isAdmin && String(order.userId) !== String(viewer?.userId || '')) {
       throw createError('You are not allowed to access this order.', 403);
     }
@@ -210,7 +236,11 @@ const ordersService = {
     const order = await Order.create({
       userId: user.userId,
       items: normalizedItems,
+      subtotal: total,
+      deliveryFee: 0,
+      discount: 0,
       total,
+      currency: String(payload.currency || 'INR').trim() || 'INR',
       shippingAddress: normalizeShippingAddress(payload.shippingAddress),
       orderStatus: 'Placed',
       trackingHistory: [{ status: 'Placed', time: new Date() }]
@@ -232,6 +262,7 @@ const ordersService = {
       throw createError('Order not found.', 404);
     }
 
+    const previousStatus = order.orderStatus;
     if (!canTransition(order.orderStatus, nextStatus)) {
       throw createError(`Invalid status transition from ${order.orderStatus} to ${nextStatus}.`);
     }
@@ -244,7 +275,55 @@ const ordersService = {
     order.trackingHistory.push({ status: nextStatus, time: new Date() });
     await order.save();
 
+    try {
+      const owner = await User.findById(order.userId).select('name email').lean();
+      await sendOrderStatusEmail({
+        to: owner?.email,
+        customerName: owner?.name,
+        order,
+        previousStatus
+      });
+    } catch (_error) {
+      // Do not fail admin operations if email delivery fails.
+    }
+
     return order.toObject();
+  },
+
+  async generateInvoice(orderId, viewer) {
+    assertObjectId(orderId, 'orderId');
+
+    const order = await Order.findById(orderId)
+      .populate('items.productId', 'name')
+      .lean();
+
+    if (!order) {
+      throw createError('Order not found.', 404);
+    }
+
+    const isAdmin = isAdminViewer(viewer);
+    if (!isAdmin && String(order.userId) !== String(viewer?.userId || '')) {
+      throw createError('You are not allowed to access this invoice.', 403);
+    }
+
+    const payment = await Payment.findOne({ orderId: order._id }).sort({ createdAt: -1 }).lean();
+    const owner = await User.findById(order.userId).select('name email').lean();
+
+    const invoiceOrder = {
+      ...order,
+      items: (order.items || []).map((item) => ({
+        ...item,
+        name: item.productId?.name || `Product ${String(item.productId?._id || item.productId)}`
+      }))
+    };
+
+    const buffer = await generateInvoicePdf({ order: invoiceOrder, payment, user: owner });
+
+    return {
+      content: buffer,
+      fileName: buildInvoiceFileName(order),
+      mimeType: 'application/pdf'
+    };
   },
 
   async getTracking(orderId, viewer) {
@@ -257,7 +336,7 @@ const ordersService = {
       throw createError('Order not found.', 404);
     }
 
-    const isAdmin = viewer?.role === 'admin';
+    const isAdmin = isAdminViewer(viewer);
     if (!isAdmin && String(order.userId) !== String(viewer?.userId || '')) {
       throw createError('You are not allowed to access this order.', 403);
     }
@@ -269,6 +348,13 @@ const ordersService = {
       orderStatus: order.orderStatus,
       deliveryStatus: order.orderStatus,
       paymentStatus: normalizePaymentStatus(paymentRecord, order),
+      financials: {
+        subtotal: Number(order.subtotal || 0),
+        deliveryFee: Number(order.deliveryFee || 0),
+        discount: Number(order.discount || 0),
+        total: Number(order.total || 0),
+        currency: order.currency || paymentRecord?.currency || 'INR'
+      },
       shippingAddress: order.shippingAddress,
       expectedDeliveryDate: getExpectedDeliveryDate(order),
       cancelAllowed: canCustomerCancel(order),
@@ -324,6 +410,18 @@ const ordersService = {
       order.trackingHistory.push({ status: 'Cancelled', time: new Date() });
     }
     await order.save();
+
+    try {
+      const owner = await User.findById(order.userId).select('name email').lean();
+      await sendOrderStatusEmail({
+        to: owner?.email,
+        customerName: owner?.name,
+        order,
+        previousStatus: 'Customer cancellation request'
+      });
+    } catch (_error) {
+      // Keep cancellation successful even if email delivery fails.
+    }
 
     return this.getTracking(orderId, viewer);
   }

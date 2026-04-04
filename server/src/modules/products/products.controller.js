@@ -40,3 +40,20 @@ export const upsertProductReview = asyncHandler(async (req, res) => {
   const data = await productsService.upsertReview(req.params.productId, req.user, req.body);
   return res.status(200).json(createApiResponse({ message: 'Review saved successfully.', data }));
 });
+
+export const getTopReviews = asyncHandler(async (req, res) => {
+  const limit = Number(req.query.limit) || 12;
+  const data = await productsService.getTopReviews(limit);
+  return res.status(200).json(createApiResponse({ message: 'Top reviews fetched successfully.', data }));
+});
+
+export const listAllReviewsAdmin = asyncHandler(async (_req, res) => {
+  const data = await productsService.listAllReviewsAdmin();
+  return res.status(200).json(createApiResponse({ message: 'All reviews fetched successfully.', data }));
+});
+
+export const updateReview = asyncHandler(async (req, res) => {
+  const { productId, reviewId } = req.params;
+  const data = await productsService.updateReview(productId, reviewId, req.body);
+  return res.status(200).json(createApiResponse({ message: 'Review updated successfully.', data }));
+});

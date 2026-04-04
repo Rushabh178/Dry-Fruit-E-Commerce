@@ -4,6 +4,7 @@ import {
   cancelMyOrder,
   createOrder,
   getOrderById,
+  getOrderInvoice,
   getOrderTracking,
   getOrdersStatus,
   listAdminOrders,
@@ -17,6 +18,7 @@ const ordersRoutes = Router();
 ordersRoutes.get('/status', getOrdersStatus);
 ordersRoutes.get('/me', protect, listMyOrders);
 ordersRoutes.get('/admin/all', protect, adminOnly, listAdminOrders);
+ordersRoutes.get('/:orderId/invoice', protect, getOrderInvoice);
 ordersRoutes.get('/:orderId/tracking', protect, getOrderTracking);
 ordersRoutes.get('/:orderId', protect, getOrderById);
 ordersRoutes.post('/:orderId/cancel', protect, cancelMyOrder);

@@ -56,12 +56,25 @@ function validateLogin(req, _res, next) {
 }
 
 function validateGoogleAuth(req, _res, next) {
-  const idToken = String(req.body?.idToken || '').trim();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const googleId = String(req.body?.googleId || '').trim();
 
-  if (!idToken) {
+  const errors = [];
+
+  if (!email) {
+    errors.push('email is required.');
+  } else if (!/^\S+@\S+\.\S+$/.test(email)) {
+    errors.push('email must be valid.');
+  }
+
+  if (!googleId) {
+    errors.push('googleId is required.');
+  }
+
+  if (errors.length > 0) {
     const error = new Error('Auth validation failed.');
     error.statusCode = 400;
-    error.details = ['idToken is required.'];
+    error.details = errors;
     return next(error);
   }
 

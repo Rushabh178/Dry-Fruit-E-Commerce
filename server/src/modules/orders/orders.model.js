@@ -21,6 +21,8 @@ const trackingEventSchema = new mongoose.Schema(
 const orderItemSchema = new mongoose.Schema(
   {
     productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
+    variantId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    variantWeight: { type: String, default: '', trim: true },
     quantity: { type: Number, required: true, min: 1 },
     unitPrice: { type: Number, required: true, min: 0 }
   },
@@ -45,7 +47,11 @@ const orderSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     items: { type: [orderItemSchema], default: [] },
+    subtotal: { type: Number, required: true, min: 0, default: 0 },
+    deliveryFee: { type: Number, required: true, min: 0, default: 0 },
+    discount: { type: Number, required: true, min: 0, default: 0 },
     total: { type: Number, required: true, min: 0 },
+    currency: { type: String, trim: true, default: 'INR' },
     shippingAddress: { type: shippingAddressSchema, required: true },
     paymentPending: { type: Boolean, default: false },
     stockReservedUntil: { type: Date, default: null },
@@ -66,6 +72,15 @@ orderSchema.pre('save', function ensurePlacedTracking(next) {
 
   return next();
 });
+
+// Index for per-user order listing (listByUser)
+orderSchema.index({ userId: 1, createdAt: -1 });
+
+// Index for releaseExpiredReservations — scans pending+expired docs only
+orderSchema.index({ paymentPending: 1, stockReservedUntil: 1 });
+
+// Index for admin order listing sorted by date
+orderSchema.index({ createdAt: -1 });
 
 const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);
 

@@ -5,9 +5,20 @@ const reviewSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     userName: { type: String, required: true, trim: true },
     rating: { type: Number, required: true, min: 1, max: 5 },
-    comment: { type: String, required: true, trim: true }
+    comment: { type: String, required: true, trim: true },
+    status: { type: String, enum: ['pending', 'approved', 'hidden'], default: 'pending' },
+    featured: { type: Boolean, default: false }
   },
   { timestamps: true }
+);
+
+const variantSchema = new mongoose.Schema(
+  {
+    weight: { type: String, required: true, trim: true }, // e.g. "250g", "500g", "1kg"
+    price: { type: Number, required: true, min: 0 },
+    stock: { type: Number, required: true, min: 0, default: 0 }
+  },
+  { _id: true }
 );
 
 const productSchema = new mongoose.Schema(
@@ -24,7 +35,9 @@ const productSchema = new mongoose.Schema(
     rating: { type: Number, min: 0, max: 5, default: 0 },
     reviewsCount: { type: Number, min: 0, default: 0 },
     featured: { type: Boolean, default: false },
-    reviews: { type: [reviewSchema], default: [] }
+    reviews: { type: [reviewSchema], default: [] },
+    // Weight-based variants (optional — if empty, product uses base price/stock)
+    variants: { type: [variantSchema], default: [] }
   },
   { timestamps: true }
 );

@@ -2,12 +2,10 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 
 const accountLinks = [
-  { to: '/account', label: 'My Profile', end: true },
-  { to: '/account/orders', label: 'My Orders' },
-  { to: '/account/wishlist', label: 'My Wishlist' },
-  { to: '/account/addresses', label: 'Saved Addresses' },
-  { to: '/account/profile', label: 'Profile Edit' },
-  { to: '/account/coupons', label: 'Coupons' }
+  { to: '/account', label: 'Profile', end: true },
+  { to: '/account/orders', label: 'Orders' },
+  { to: '/account/wishlist', label: 'Wishlist' },
+  { to: '/account/addresses', label: 'Addresses' }
 ];
 
 function AccountLayout() {

@@ -19,6 +19,14 @@ function buildCouponError(message, statusCode = 400) {
   return error;
 }
 
+function escapeRegex(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildExactCodeMatcher(code) {
+  return new RegExp(`^${escapeRegex(String(code || '').trim())}$`, 'i');
+}
+
 const couponsService = {
   async listAdminCoupons() {
     const coupons = await Coupon.find({}).sort({ createdAt: -1 }).lean();
@@ -100,7 +108,7 @@ const couponsService = {
       throw buildCouponError('expiryDate must be in the future.');
     }
 
-    const existingCoupon = await Coupon.findOne({ code }).lean();
+    const existingCoupon = await Coupon.findOne({ code: buildExactCodeMatcher(code) }).lean();
     if (existingCoupon) {
       throw buildCouponError('Coupon code already exists.', 409);
     }
@@ -167,7 +175,10 @@ const couponsService = {
       throw buildCouponError('expiryDate must be a valid date.');
     }
 
-    const duplicate = await Coupon.findOne({ code: nextCode, _id: { $ne: coupon._id } }).lean();
+    const duplicate = await Coupon.findOne({
+      code: buildExactCodeMatcher(nextCode),
+      _id: { $ne: coupon._id }
+    }).lean();
     if (duplicate) {
       throw buildCouponError('Coupon code already exists.', 409);
     }
@@ -208,7 +219,7 @@ const couponsService = {
       throw buildCouponError('Coupon code is required.');
     }
 
-    const coupon = await Coupon.findOne({ code });
+    const coupon = await Coupon.findOne({ code: buildExactCodeMatcher(code) });
     if (!coupon) {
       throw buildCouponError('Invalid coupon code.', 404);
     }
@@ -258,7 +269,7 @@ const couponsService = {
 
     const couponDoc = await Coupon.findOneAndUpdate(
       {
-        code: String(code || '').trim().toUpperCase(),
+        code: buildExactCodeMatcher(String(code || '').trim()),
         expiryDate: { $gt: new Date() },
         $expr: { $lt: [{ $size: '$usedBy' }, '$usageLimit'] },
         usedBy: { $ne: userId }

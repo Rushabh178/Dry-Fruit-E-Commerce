@@ -17,7 +17,8 @@ const INITIAL_FORM = {
   description: '',
   rating: '0',
   reviewsCount: '0',
-  featured: false
+  featured: false,
+  variants: [] // [{ weight, price, stock }]
 };
 
 function formatCurrency(value) {
@@ -89,7 +90,12 @@ function AdminProductsPage() {
       description: product.description || '',
       rating: String(product.rating ?? 0),
       reviewsCount: String(product.reviewsCount ?? 0),
-      featured: Boolean(product.featured)
+      featured: Boolean(product.featured),
+      variants: Array.isArray(product.variants) ? product.variants.map((v) => ({
+        weight: v.weight || '',
+        price: String(v.price ?? ''),
+        stock: String(v.stock ?? '0')
+      })) : []
     });
     setImageFile(null);
     setImagePreview(product.image || '');
@@ -124,6 +130,18 @@ function AdminProductsPage() {
       formData.append('rating', String(form.rating).trim());
       formData.append('reviewsCount', String(form.reviewsCount).trim());
       formData.append('featured', String(Boolean(form.featured)));
+      formData.append(
+        'variants',
+        JSON.stringify(
+          (Array.isArray(form.variants) ? form.variants : [])
+            .map((v) => ({
+              weight: String(v.weight || '').trim(),
+              price: Number(v.price),
+              stock: Number(v.stock ?? 0)
+            }))
+            .filter((v) => v.weight && Number.isFinite(v.price) && Number.isFinite(v.stock))
+        )
+      );
 
       if (imageFile) {
         formData.append('image', imageFile);
@@ -281,6 +299,83 @@ function AdminProductsPage() {
             />
             Featured product
           </label>
+
+          {/* Weight Variants */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-brand-900">Weight Variants</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((f) => ({
+                    ...f,
+                    variants: [...f.variants, { weight: '', price: '', stock: '0' }]
+                  }))
+                }
+                className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50"
+              >
+                + Add Variant
+              </button>
+            </div>
+            {form.variants.map((v, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="e.g. 250g"
+                  value={v.weight}
+                  onChange={(e) =>
+                    setForm((f) => {
+                      const variants = [...f.variants];
+                      variants[idx] = { ...variants[idx], weight: e.target.value };
+                      return { ...f, variants };
+                    })
+                  }
+                  className="h-9 w-20 rounded-xl border border-brand-200 bg-brand-50/70 px-2 text-xs text-brand-900 outline-none"
+                />
+                <input
+                  type="number"
+                  placeholder="Price"
+                  value={v.price}
+                  onChange={(e) =>
+                    setForm((f) => {
+                      const variants = [...f.variants];
+                      variants[idx] = { ...variants[idx], price: e.target.value };
+                      return { ...f, variants };
+                    })
+                  }
+                  className="h-9 w-20 rounded-xl border border-brand-200 bg-brand-50/70 px-2 text-xs text-brand-900 outline-none"
+                />
+                <input
+                  type="number"
+                  placeholder="Stock"
+                  value={v.stock}
+                  onChange={(e) =>
+                    setForm((f) => {
+                      const variants = [...f.variants];
+                      variants[idx] = { ...variants[idx], stock: e.target.value };
+                      return { ...f, variants };
+                    })
+                  }
+                  className="h-9 w-20 rounded-xl border border-brand-200 bg-brand-50/70 px-2 text-xs text-brand-900 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((f) => ({
+                      ...f,
+                      variants: f.variants.filter((_, i) => i !== idx)
+                    }))
+                  }
+                  className="rounded-full border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            {form.variants.length > 0 && (
+              <p className="text-xs text-stone-500">250g → ₹250 · 500g → ₹480 · 1kg → ₹920 (example)</p>
+            )}
+          </div>
 
           <div className="flex gap-2">
             <button

@@ -2,10 +2,13 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
 import env from '../../config/env.js';
+import { sendOrderConfirmationEmail } from '../../utils/emailService.js';
+import { buildInvoiceFileName, generateInvoicePdf } from '../../utils/invoiceService.js';
 import couponsService from '../coupons/coupons.service.js';
 import Order from '../orders/orders.model.js';
 import Product from '../products/products.model.js';
 import Payment from './payments.model.js';
+import User from '../users/users.model.js';
 
 let razorpayClient = null;
 const RESERVATION_WINDOW_MS = 10 * 60 * 1000;
@@ -50,6 +53,36 @@ function normalizePositiveNumber(value, fieldName) {
   }
 
   return parsed;
+}
+
+function resolveRequestedVariant(product, rawItem) {
+  const variants = Array.isArray(product?.variants) ? product.variants : [];
+  if (variants.length === 0) {
+    return null;
+  }
+
+  const rawVariantId = String(rawItem?.variantId || '').trim();
+  const rawVariantWeight = String(rawItem?.variantWeight || '').trim().toLowerCase();
+
+  if (!rawVariantId && !rawVariantWeight) {
+    return null;
+  }
+
+  let variant = null;
+  if (rawVariantId && mongoose.Types.ObjectId.isValid(rawVariantId)) {
+    variant = variants.find((item) => String(item?._id || '') === rawVariantId) || null;
+  }
+
+  if (!variant && rawVariantWeight) {
+    variant =
+      variants.find((item) => String(item?.weight || '').trim().toLowerCase() === rawVariantWeight) || null;
+  }
+
+  if (!variant) {
+    throw buildError('Selected variant is invalid for one or more items.', 400);
+  }
+
+  return variant;
 }
 
 function normalizeShippingAddress(address) {
@@ -183,6 +216,18 @@ const paymentsService = {
           throw buildError('Item quantity must be an integer greater than 0.');
         }
 
+        const sourceProduct = await Product.findById(rawItem.productId)
+          .select('price variants weight stock lockedStock')
+          .lean();
+        if (!sourceProduct) {
+          throw buildError('One or more products are unavailable.', 404);
+        }
+
+        const selectedVariant = resolveRequestedVariant(sourceProduct, rawItem);
+        if (selectedVariant && Number(selectedVariant.stock || 0) < quantity) {
+          throw buildError('One or more selected variants are out of stock.', 409);
+        }
+
         const reservedProduct = await Product.findOneAndUpdate(
           {
             _id: rawItem.productId,
@@ -198,14 +243,18 @@ const paymentsService = {
           throw buildError('One or more products are out of stock.', 409);
         }
 
+        const unitPrice = Number(selectedVariant ? selectedVariant.price : reservedProduct.price);
+
         reservedItems.push({ productId: rawItem.productId, quantity });
         normalizedItems.push({
           productId: rawItem.productId,
+          variantId: selectedVariant?._id ? String(selectedVariant._id) : null,
+          variantWeight: selectedVariant?.weight ? String(selectedVariant.weight) : '',
           quantity,
-          unitPrice: Number(reservedProduct.price)
+          unitPrice
         });
 
-        subtotal += Number(reservedProduct.price) * quantity;
+        subtotal += unitPrice * quantity;
       }
     } catch (error) {
       for (const item of reservedItems) {
@@ -256,7 +305,11 @@ const paymentsService = {
     const orderDoc = await Order.create({
       userId: user.userId,
       items: normalizedItems,
+      subtotal: Number(subtotal.toFixed(2)),
+      deliveryFee: computedDeliveryFee,
+      discount,
       total: finalAmount,
+      currency,
       shippingAddress,
       paymentPending: true,
       stockReservedUntil: new Date(Date.now() + RESERVATION_WINDOW_MS),
@@ -365,15 +418,44 @@ const paymentsService = {
     const finalizedItems = [];
     try {
       for (const item of orderDoc.items) {
-        const updatedProduct = await Product.findOneAndUpdate(
-          {
-            _id: item.productId,
-            stock: { $gte: item.quantity },
-            lockedStock: { $gte: item.quantity }
-          },
-          { $inc: { stock: -item.quantity, lockedStock: -item.quantity } },
-          { new: false }
-        );
+        const hasVariant = item.variantId && mongoose.Types.ObjectId.isValid(String(item.variantId));
+
+        const query = hasVariant
+          ? {
+              _id: item.productId,
+              stock: { $gte: item.quantity },
+              lockedStock: { $gte: item.quantity },
+              variants: {
+                $elemMatch: {
+                  _id: new mongoose.Types.ObjectId(String(item.variantId)),
+                  stock: { $gte: item.quantity }
+                }
+              }
+            }
+          : {
+              _id: item.productId,
+              stock: { $gte: item.quantity },
+              lockedStock: { $gte: item.quantity }
+            };
+
+        const update = hasVariant
+          ? {
+              $inc: {
+                stock: -item.quantity,
+                lockedStock: -item.quantity,
+                'variants.$[variant].stock': -item.quantity
+              }
+            }
+          : { $inc: { stock: -item.quantity, lockedStock: -item.quantity } };
+
+        const options = hasVariant
+          ? {
+              new: false,
+              arrayFilters: [{ 'variant._id': new mongoose.Types.ObjectId(String(item.variantId)) }]
+            }
+          : { new: false };
+
+        const updatedProduct = await Product.findOneAndUpdate(query, update, options);
 
         if (!updatedProduct) {
           throw buildError('Could not finalize stock for one or more items.', 409);
@@ -401,6 +483,36 @@ const paymentsService = {
     paymentRecord.razorpayPaymentId = paymentId;
     paymentRecord.reservationExpiresAt = null;
     await paymentRecord.save();
+
+    try {
+      const owner = await User.findById(orderDoc.userId).select('name email').lean();
+      const productRows = await Product.find({
+        _id: { $in: orderDoc.items.map((item) => item.productId) }
+      }).select('_id name').lean();
+      const productNames = new Map(productRows.map((row) => [String(row._id), row.name]));
+
+      const invoiceBuffer = await generateInvoicePdf({
+        order: {
+          ...orderDoc.toObject(),
+          items: (orderDoc.items || []).map((item) => ({
+            ...(item.toObject?.() || item),
+            name: productNames.get(String(item.productId)) || `Product ${String(item.productId)}`
+          }))
+        },
+        payment: paymentRecord.toObject(),
+        user: owner
+      });
+
+      await sendOrderConfirmationEmail({
+        to: owner?.email,
+        customerName: owner?.name,
+        order: orderDoc,
+        invoiceBuffer,
+        invoiceFileName: buildInvoiceFileName(orderDoc)
+      });
+    } catch (_error) {
+      // Do not roll back successful payment capture on notification failure.
+    }
 
     let couponRedemption = null;
     if (paymentRecord.couponCode) {

@@ -11,6 +11,18 @@ function getAdminAuthHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+export async function loginAdmin(credentials) {
+  const response = await adminDashboardClient.post('/auth/admin/login', credentials);
+  return response.data?.data || null;
+}
+
+export async function verifyAdminSession() {
+  const response = await adminDashboardClient.get('/admin/status', {
+    headers: getAdminAuthHeaders()
+  });
+  return response.data?.data || null;
+}
+
 export async function getAdminDashboardMetrics() {
   const response = await adminDashboardClient.get('/admin/dashboard', {
     headers: getAdminAuthHeaders()
@@ -50,4 +62,27 @@ export async function exportAdminSalesReport(format = 'csv') {
     fileName,
     blob: response.data
   };
+}
+
+export async function listAdminOrdersWithAuth() {
+  const response = await adminDashboardClient.get('/orders/admin/all', {
+    headers: getAdminAuthHeaders()
+  });
+  return response.data?.data || [];
+}
+
+export async function updateAdminOrderStatus(orderId, orderStatus) {
+  const response = await adminDashboardClient.patch(
+    `/orders/${orderId}/status`,
+    { orderStatus },
+    { headers: getAdminAuthHeaders() }
+  );
+  return response.data?.data;
+}
+
+export async function listAdminUsers() {
+  const response = await adminDashboardClient.get('/users', {
+    headers: getAdminAuthHeaders()
+  });
+  return response.data?.data || [];
 }

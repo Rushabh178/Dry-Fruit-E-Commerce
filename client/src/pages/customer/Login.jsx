@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { signInWithGooglePopup } from '../../services/auth/firebaseAuth.js';
 
@@ -30,13 +30,18 @@ function validate(values) {
 
 function Login() {
 	const navigate = useNavigate();
-	const location = useLocation();
-	const { login, loginWithGoogle } = useAuth();
+	const { isAuthenticated, login, loginWithGoogle } = useAuth();
 	const [rememberMe, setRememberMe] = useState(true);
 	const [values, setValues] = useState(initialValues);
 	const [errors, setErrors] = useState({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+
+	useEffect(() => {
+		if (isAuthenticated) {
+			navigate('/', { replace: true });
+		}
+	}, [isAuthenticated, navigate]);
 
 	const handleChange = (event) => {
 		const { name, value } = event.target;
@@ -70,8 +75,7 @@ function Login() {
 			}, { rememberMe });
 
 			toast.success('Signed in successfully.');
-			const nextPath = location.state?.from?.pathname || '/';
-			navigate(nextPath, { replace: true });
+			navigate('/', { replace: true });
 		} catch (error) {
 			toast.error(error?.response?.data?.message || error?.message || 'Unable to sign in right now. Please try again.');
 		} finally {
@@ -86,8 +90,7 @@ function Login() {
 			const session = await loginWithGoogle(googleAuthPayload, { rememberMe });
 
 			toast.success(`Welcome ${session.user?.fullName || 'back'}!`);
-			const nextPath = location.state?.from?.pathname || '/';
-			navigate(nextPath, { replace: true });
+			navigate('/', { replace: true });
 		} catch (error) {
 			if (error?.code === 'auth/popup-closed-by-user') {
 				toast('Google sign-in cancelled.', { icon: 'ℹ️' });

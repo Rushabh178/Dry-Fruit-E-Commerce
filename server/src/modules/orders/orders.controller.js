@@ -21,6 +21,13 @@ export const getOrderById = asyncHandler(async (req, res) => {
   return res.status(200).json(createApiResponse({ message: 'Order details fetched successfully.', data }));
 });
 
+export const getOrderInvoice = asyncHandler(async (req, res) => {
+  const data = await ordersService.generateInvoice(req.params.orderId, req.user);
+  res.setHeader('Content-Type', data.mimeType);
+  res.setHeader('Content-Disposition', `attachment; filename="${data.fileName}"`);
+  return res.status(200).send(data.content);
+});
+
 export const createOrder = asyncHandler(async (req, res) => {
   const data = await ordersService.create(req.body, req.user);
   return res.status(201).json(createApiResponse({ message: 'Order created successfully.', data }));

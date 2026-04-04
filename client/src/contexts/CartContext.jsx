@@ -43,15 +43,32 @@ function normalizeItem(product, quantity) {
     (isMongoObjectId(String(product?.backendProductId || '')) && String(product.backendProductId)) ||
     null;
 
+  const selectedVariant =
+    product?.selectedVariant && typeof product.selectedVariant === 'object'
+      ? {
+          id: String(product.selectedVariant._id || '').trim(),
+          weight: String(product.selectedVariant.weight || '').trim(),
+          price: normalizePrice(product.selectedVariant.price),
+          stock: Number(product.selectedVariant.stock || 0)
+        }
+      : null;
+
+  const variantKey = selectedVariant?.id || selectedVariant?.weight || '';
   const fallbackId = String(product?.name || '').toLowerCase().replace(/\s+/g, '-');
 
   return {
-    id: backendProductId || product?.id || fallbackId || `item-${Date.now()}`,
+    id:
+      (backendProductId && variantKey && `${backendProductId}::${variantKey}`) ||
+      backendProductId ||
+      product?.id ||
+      fallbackId ||
+      `item-${Date.now()}`,
     backendProductId,
     name: product?.name || 'Premium Product',
-    note: product?.weight || product?.category || 'Curated selection',
+    note: selectedVariant?.weight || product?.weight || product?.category || 'Curated selection',
     image: product?.image || '',
-    price: normalizePrice(product?.price),
+    price: selectedVariant ? selectedVariant.price : normalizePrice(product?.price),
+    selectedVariant,
     quantity: Math.max(1, Math.min(20, Number(quantity) || 1))
   };
 }

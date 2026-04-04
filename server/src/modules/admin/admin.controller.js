@@ -42,3 +42,35 @@ export const processRefund = asyncHandler(async (req, res) => {
   const data = await adminService.processRefund(req.params.paymentId, req.body);
   return res.status(200).json(createApiResponse({ message: 'Refund action processed successfully.', data }));
 });
+
+export const forceResetAdminPassword = asyncHandler(async (req, res) => {
+  const data = await adminService.forceResetAdminPassword(req.params.userId, req.body.password);
+  return res.status(200).json(createApiResponse({ message: 'Password reset successfully.', data }));
+});
+
+// ─── Superadmin: User Management ──────────────────────────────────────────
+
+export const listUsers = asyncHandler(async (req, res) => {
+  const data = await adminService.listUsers({
+    role: req.query.role,
+    page: req.query.page,
+    limit: req.query.limit
+  });
+  return res.status(200).json(createApiResponse({ message: 'Users fetched successfully.', data }));
+});
+
+export const deleteCustomer = asyncHandler(async (req, res) => {
+  const data = await adminService.deleteCustomer(req.params.userId);
+  return res.status(200).json(createApiResponse({ message: 'Customer deleted successfully.', data }));
+});
+
+export const setUserActive = asyncHandler(async (req, res) => {
+  const isActive = req.body.isActive;
+  if (typeof isActive !== 'boolean' && isActive !== 'true' && isActive !== 'false') {
+    const error = new Error('isActive must be a boolean.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const data = await adminService.setUserActive(req.params.userId, isActive);
+  return res.status(200).json(createApiResponse({ message: 'User status updated.', data }));
+});

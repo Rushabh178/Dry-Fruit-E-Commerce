@@ -2,10 +2,25 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+function parseClientUrls() {
+  const raw = String(process.env.CLIENT_URLS || process.env.CLIENT_URL || '').trim();
+  if (!raw) {
+    return ['http://localhost:5173'];
+  }
+
+  const urls = raw
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  return urls.length > 0 ? urls : ['http://localhost:5173'];
+}
+
 const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT) || 5000,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  clientUrls: parseClientUrls(),
   mongoUri: process.env.MONGODB_URI || '',
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '1d',

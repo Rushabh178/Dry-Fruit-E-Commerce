@@ -32,6 +32,17 @@ export const login = asyncHandler(async (req, res) => {
   );
 });
 
+export const adminLogin = asyncHandler(async (req, res) => {
+  const data = await authService.loginAdmin(req.body);
+
+  return res.status(200).json(
+    createApiResponse({
+      message: 'Admin login successful.',
+      data
+    })
+  );
+});
+
 export const googleLogin = asyncHandler(async (req, res) => {
   const data = await authService.loginWithGoogle(req.body);
 

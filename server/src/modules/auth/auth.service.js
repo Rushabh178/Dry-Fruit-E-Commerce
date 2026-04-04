@@ -8,6 +8,7 @@ import Otp from './otp.model.js';
 import User from '../users/users.model.js';
 
 const googleClient = new OAuth2Client(env.googleClientId || undefined);
+const ADMIN_ROLES = ['admin', 'superadmin'];
 
 function sanitizeUser(userDoc) {
   return {
@@ -37,17 +38,42 @@ function createUnauthorizedError(message) {
   return error;
 }
 
+function normalizeGoogleClientProfile(profile) {
+  if (!profile || typeof profile !== 'object') {
+    return null;
+  }
+
+  const fullName = String(profile.fullName || profile.name || '').trim();
+  const email = String(profile.email || '').trim().toLowerCase();
+
+  return {
+    fullName,
+    email
+  };
+}
+
 async function verifyGoogleIdToken(idToken) {
   if (!env.googleClientId) {
-    const error = new Error('GOOGLE_CLIENT_ID is not configured.');
-    error.statusCode = 500;
+    const error = new Error('Google login is not configured on server. Set GOOGLE_CLIENT_ID in server/.env and restart backend.');
+    error.statusCode = 400;
     throw error;
   }
 
-  const ticket = await googleClient.verifyIdToken({
-    idToken,
-    audience: env.googleClientId
-  });
+  if (String(env.googleClientId).startsWith('your_')) {
+    const error = new Error('GOOGLE_CLIENT_ID is using a placeholder value. Set the real Google Web Client ID in server/.env.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  let ticket;
+  try {
+    ticket = await googleClient.verifyIdToken({
+      idToken,
+      audience: env.googleClientId
+    });
+  } catch (_error) {
+    throw createUnauthorizedError('Google token verification failed. Ensure GOOGLE_CLIENT_ID matches your Firebase Web app OAuth client ID.');
+  }
 
   const payload = ticket.getPayload();
   if (!payload?.email || !payload?.sub) {
@@ -127,29 +153,54 @@ const authService = {
     };
   },
 
-  async loginWithGoogle(payload) {
-    const idToken = String(payload.idToken || '').trim();
+  async loginAdmin(payload) {
+    const session = await this.login(payload);
 
-    if (!idToken) {
-      const error = new Error('idToken is required.');
+    if (!ADMIN_ROLES.includes(String(session.user?.role || '').trim().toLowerCase())) {
+      const error = new Error('This account does not have admin access.');
+      error.statusCode = 403;
+      throw error;
+    }
+
+    return session;
+  },
+
+  async loginWithGoogle(payload) {
+    if (!payload || typeof payload !== 'object') {
+      const error = new Error('Google auth payload is required.');
       error.statusCode = 400;
       throw error;
     }
 
-    const googleIdentity = await verifyGoogleIdToken(idToken);
+    const email = String(payload.email || '').trim().toLowerCase();
+    const name = String(payload.name || '').trim() || 'Google User';
+    const googleId = String(payload.googleId || '').trim();
 
-    let user = await User.findOne({ email: googleIdentity.email });
+    if (!email || !googleId) {
+      const error = new Error('email and googleId are required.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    let user = await User.findOne({ email });
 
     if (!user) {
-      // Store an unguessable placeholder password for social-login users.
+      // First Google login — create account automatically
       user = await User.create({
-        name: googleIdentity.name,
-        email: googleIdentity.email,
-        password: `google:${googleIdentity.googleSub}:${randomBytes(24).toString('hex')}`,
+        name,
+        email,
+        password: `google:${googleId}:${randomBytes(24).toString('hex')}`,
         role: 'user'
       });
     } else if (!user.isActive) {
       throw createUnauthorizedError('User account is inactive.');
+    } else {
+      // Update name if it was blank or default
+      const currentName = String(user.name || '').trim();
+      if ((!currentName || currentName === 'Google User') && name && name !== 'Google User') {
+        user.name = name;
+        await user.save();
+      }
     }
 
     return {

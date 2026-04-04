@@ -290,6 +290,125 @@ const adminService = {
       refundProcessedAt: payment.refundProcessedAt,
       refundReason: payment.refundReason || ''
     };
+  },
+
+  /**
+   * Force-reset the password of any non-superadmin user.
+   * Only callable by a superadmin (enforced at the route layer).
+   * The User model's pre-save hook re-hashes the plaintext before write.
+   */
+  async forceResetAdminPassword(targetUserId, newPassword) {
+    if (!mongoose.Types.ObjectId.isValid(String(targetUserId || ''))) {
+      const error = new Error('Invalid userId.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const password = String(newPassword || '').trim();
+    if (password.length < 8) {
+      const error = new Error('New password must be at least 8 characters.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const target = await User.findById(targetUserId);
+    if (!target) {
+      const error = new Error('User not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    if (target.role === 'superadmin') {
+      const error = new Error('Superadmin password cannot be reset through this endpoint.');
+      error.statusCode = 403;
+      throw error;
+    }
+
+    // Assign plaintext — the pre-save hook hashes it before write.
+    target.password = password;
+    await target.save();
+
+    return sanitizeUser(target);
+  },
+
+  // ─── Superadmin User Management ─────────────────────────────────────────
+
+  /**
+   * List all users (customers) with pagination.
+   */
+  async listUsers({ role, page = 1, limit = 50 } = {}) {
+    const query = {};
+    if (role && ['user', 'admin'].includes(role)) {
+      query.role = role;
+    }
+
+    const skip = (Math.max(1, Number(page)) - 1) * Number(limit);
+    const [users, total] = await Promise.all([
+      User.find(query).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)).lean(),
+      User.countDocuments(query)
+    ]);
+
+    return {
+      users: users.map(sanitizeUser),
+      total,
+      page: Number(page),
+      pages: Math.ceil(total / Number(limit))
+    };
+  },
+
+  /**
+   * Delete a customer (role: user). Cannot delete admins/superadmins via this endpoint.
+   */
+  async deleteCustomer(userId) {
+    if (!mongoose.Types.ObjectId.isValid(String(userId || ''))) {
+      const error = new Error('Invalid userId.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const target = await User.findById(userId);
+    if (!target) {
+      const error = new Error('User not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    if (target.role !== 'user') {
+      const error = new Error('Only customer accounts can be deleted via this endpoint.');
+      error.statusCode = 403;
+      throw error;
+    }
+
+    await target.deleteOne();
+    return { deleted: true, userId };
+  },
+
+  /**
+   * Suspend or reactivate a user/admin (toggle isActive).
+   */
+  async setUserActive(userId, isActive) {
+    if (!mongoose.Types.ObjectId.isValid(String(userId || ''))) {
+      const error = new Error('Invalid userId.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const target = await User.findById(userId);
+    if (!target) {
+      const error = new Error('User not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    if (target.role === 'superadmin') {
+      const error = new Error('Superadmin status cannot be changed.');
+      error.statusCode = 403;
+      throw error;
+    }
+
+    target.isActive = Boolean(isActive);
+    await target.save();
+    return sanitizeUser(target);
   }
 };
 

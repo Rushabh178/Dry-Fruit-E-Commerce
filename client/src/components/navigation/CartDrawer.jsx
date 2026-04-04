@@ -2,6 +2,11 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { useCart } from '../../contexts/CartContext.jsx';
 
+function formatCurrency(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? `₹${amount.toLocaleString('en-IN')}` : '₹0';
+}
+
 function CartDrawer({ isOpen, onClose }) {
   const { items, itemCount, subtotal, updateQuantity, removeFromCart } = useCart();
 
@@ -66,7 +71,7 @@ function CartDrawer({ isOpen, onClose }) {
                         <p className="truncate pr-1 text-sm font-semibold text-brand-900">{item.name}</p>
                         <p className="text-xs text-brand-700">{item.note}</p>
                       </div>
-                      <p className="whitespace-nowrap text-sm font-semibold text-brand-900">${item.price.toFixed(2)}</p>
+                      <p className="whitespace-nowrap text-sm font-semibold text-brand-900">{formatCurrency(item.price)}</p>
                     </div>
 
                     <div className="mt-3 flex items-center justify-between gap-2">
@@ -100,7 +105,7 @@ function CartDrawer({ isOpen, onClose }) {
                     </div>
 
                     <div className="mt-2 flex justify-end">
-                      <p className="text-sm font-semibold text-brand-900">Line Total: ${(item.price * item.quantity).toFixed(2)}</p>
+                      <p className="text-sm font-semibold text-brand-900">Line Total: {formatCurrency(item.price * item.quantity)}</p>
                     </div>
                   </article>
                 ))
@@ -110,7 +115,7 @@ function CartDrawer({ isOpen, onClose }) {
             <div className="sticky bottom-0 space-y-3 border-t border-brand-100 bg-[#fffaf0] px-4 pb-[calc(1.1rem+env(safe-area-inset-bottom))] pt-4 sm:px-5 sm:pb-5">
               <div className="flex items-center justify-between rounded-2xl bg-white/80 px-4 py-3">
                 <p className="text-sm font-semibold uppercase tracking-[0.12em] text-brand-700">Subtotal</p>
-                <p className="text-xl font-semibold text-brand-900">${subtotal.toFixed(2)}</p>
+                <p className="text-xl font-semibold text-brand-900">{formatCurrency(subtotal)}</p>
               </div>
 
               <Link

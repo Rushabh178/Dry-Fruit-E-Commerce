@@ -30,6 +30,7 @@ export function createPublicRoutes(wrap) {
       children: [
         { index: true, element: wrap(<HomePage />) },
         { path: 'products', element: wrap(<ShopPage />) },
+        { path: 'product/:id', element: wrap(<ProductPage />) },
         { path: 'products/:productSlug', element: wrap(<ProductPage />) },
         { path: 'orders', element: wrap(<OrdersPage />) },
         { path: 'orders/:orderId/tracking', element: wrap(<OrderTrackingPage />) },

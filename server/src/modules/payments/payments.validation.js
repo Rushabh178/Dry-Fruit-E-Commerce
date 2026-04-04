@@ -22,6 +22,12 @@ function validateCreateIntent(req, res, next) {
     if (!item?.productId || typeof item.productId !== 'string') {
       return badRequest(res, 'each item must include productId.');
     }
+    if (item.variantId !== undefined && item.variantId !== null && typeof item.variantId !== 'string') {
+      return badRequest(res, 'each item variantId must be a string when provided.');
+    }
+    if (item.variantWeight !== undefined && item.variantWeight !== null && typeof item.variantWeight !== 'string') {
+      return badRequest(res, 'each item variantWeight must be a string when provided.');
+    }
     const qty = Number(item.quantity);
     if (!Number.isInteger(qty) || qty < 1) {
       return badRequest(res, 'each item quantity must be an integer greater than 0.');
@@ -33,7 +39,7 @@ function validateCreateIntent(req, res, next) {
       return badRequest(res, 'deliveryFee must be a non-negative number.');
     }
   }
-  if (couponCode !== undefined && typeof couponCode !== 'string') {
+  if (couponCode !== undefined && couponCode !== null && typeof couponCode !== 'string') {
     return badRequest(res, 'couponCode must be a string.');
   }
   if (!address || typeof address !== 'object' || Array.isArray(address)) {
@@ -68,7 +74,7 @@ function validateVerify(req, res, next) {
   if (!razorpay_signature || typeof razorpay_signature !== 'string') {
     return badRequest(res, 'razorpay_signature is required.');
   }
-  if (couponCode !== undefined && typeof couponCode !== 'string') {
+  if (couponCode !== undefined && couponCode !== null && typeof couponCode !== 'string') {
     return badRequest(res, 'couponCode must be a string.');
   }
 

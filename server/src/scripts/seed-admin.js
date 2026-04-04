@@ -1,82 +1,78 @@
 /**
- * Seed script: creates / updates the superadmin user.
+ * Seed script — creates the superadmin only if no user with that email exists.
  *
- * Usage:
- *   npm run seed:admin --prefix server
- *   — or —
- *   cd server && npm run seed:admin
+ * Idempotent: if a user with SUPERADMIN_EMAIL already exists the script will:
+ *   - do nothing if role is already 'superadmin'
+ *   - elevate role to 'superadmin' (without touching the password) if role differs
+ *
+ * Usage:  cd server && npm run seed:admin
+ *
+ * Required env vars in server/.env
+ *   SUPERADMIN_EMAIL    -- permanent verified email for the superadmin account
+ *   SUPERADMIN_PASSWORD -- initial password (>= 12 chars); used ONLY on first creation
+ *   MONGODB_URI         -- MongoDB connection string
  */
 
-import dotenv from 'dotenv';
+import 'dotenv/config';
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
+import User from '../modules/users/users.model.js';
 
-dotenv.config();
+// ── Pre-flight validation ─────────────────────────────────────────────────────
 
-const ADMIN_EMAIL = 'shrishrimalrushabh@gmail.com';
-const ADMIN_PASSWORD = 'admin';
-const ADMIN_NAME = 'Rushabh Shrishrimal';
+function abort(message) {
+  console.error(`\nSeed error: ${message}\n`);
+  process.exit(1);
+}
 
-const userSchema = new mongoose.Schema(
-  {
-    name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    password: { type: String, required: true },
-    role: { type: String, enum: ['user', 'admin', 'superadmin'], default: 'user' },
-    isActive: { type: Boolean, default: true }
-  },
-  { timestamps: true }
-);
+const EMAIL    = (process.env.SUPERADMIN_EMAIL    || '').trim().toLowerCase();
+const PASSWORD = (process.env.SUPERADMIN_PASSWORD || '').trim();
+const NAME     = (process.env.SUPERADMIN_NAME     || 'Super Admin').trim();
+const URI      = process.env.MONGODB_URI || '';
+
+if (!EMAIL)               abort('SUPERADMIN_EMAIL is not set in server/.env.');
+if (!PASSWORD)            abort('SUPERADMIN_PASSWORD is not set in server/.env.');
+if (PASSWORD.length < 12) abort('SUPERADMIN_PASSWORD must be at least 12 characters.');
+if (!URI)                 abort('MONGODB_URI is not set in server/.env.');
+
+// ── Main ─────────────────────────────────────────────────────────────────────
 
 async function run() {
-  const uri = process.env.MONGODB_URI || '';
-
-  if (!uri) {
-    console.error('Error: MONGODB_URI is not set in server/.env');
-    process.exit(1);
-  }
-
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 });
+  await mongoose.connect(URI, { serverSelectionTimeoutMS: 15000 });
   console.log('Connected to MongoDB.');
 
-  // Use raw model to bypass pre-save hook (we hash manually here)
-  const User = mongoose.models.User || mongoose.model('User', userSchema);
-
-  const hashed = await bcrypt.hash(ADMIN_PASSWORD, 10);
-
-  const existing = await User.findOne({ email: ADMIN_EMAIL });
+  const existing = await User.findOne({ email: EMAIL });
 
   if (existing) {
-    existing.name = ADMIN_NAME;
-    existing.password = hashed;
-    existing.role = 'superadmin';
-    existing.isActive = true;
-    await existing.save();
-    console.log(`Superadmin updated: ${ADMIN_EMAIL}`);
+    if (existing.role === 'superadmin') {
+      console.log(`Superadmin already exists (${EMAIL}). Nothing to do.`);
+    } else {
+      // Account exists with a different role -- elevate without touching the password.
+      existing.role = 'superadmin';
+      existing.isActive = true;
+      await existing.save();
+      console.log(`Existing account elevated to superadmin: ${EMAIL}`);
+    }
   } else {
+    // Fresh creation -- the User model's pre-save hook hashes the password.
     await User.create({
-      name: ADMIN_NAME,
-      email: ADMIN_EMAIL,
-      password: hashed,
+      name: NAME,
+      email: EMAIL,
+      password: PASSWORD,
       role: 'superadmin',
       isActive: true
     });
-    console.log(`Superadmin created: ${ADMIN_EMAIL}`);
+    console.log(`Superadmin created: ${EMAIL}`);
   }
 
+  console.log('\nSeed complete:');
+  console.log(`  Email : ${EMAIL}`);
+  console.log(`  Role  : superadmin`);
   console.log('');
-  console.log('Admin credentials:');
-  console.log(`  Email   : ${ADMIN_EMAIL}`);
-  console.log(`  Password: ${ADMIN_PASSWORD}`);
-  console.log(`  Role    : superadmin`);
-  console.log('');
-  console.log('Login URL: http://localhost:5173/secure-admin-login');
-
-  await mongoose.disconnect();
-  process.exit(0);
 }
 
-run().catch((err) => {
-  console.error('Seed failed:', err.message);
-  process.exit(1);
-});
+run()
+  .catch((err) => {
+    console.error('Seed failed:', err.message);
+    process.exit(1);
+  })
+  .finally(() => mongoose.disconnect());

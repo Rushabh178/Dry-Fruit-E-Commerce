@@ -10,10 +10,33 @@ import apiRouter from './routes/index.js';
 
 const app = express();
 
-app.use(helmet());
+app.use(
+  helmet({
+    // Required for OAuth popup flows (Google/Firebase) to avoid COOP popup polling errors.
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }
+  })
+);
 app.use(
   cors({
-    origin: env.clientUrl,
+    origin(origin, callback) {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+
+      const allowedOrigins = new Set(env.clientUrls || [env.clientUrl]);
+      if (env.nodeEnv !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/i.test(origin)) {
+        callback(null, origin);
+        return;
+      }
+
+      if (allowedOrigins.has(origin)) {
+        callback(null, origin);
+        return;
+      }
+
+      callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
     credentials: true
   })
 );

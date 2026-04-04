@@ -15,11 +15,15 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function validatePayload(payload, { partial = false } = {}) {
+function validatePayload(payload, { partial = false, hasImageFile = false } = {}) {
   const errors = [];
 
   if (!partial) {
     for (const field of requiredCreateFields) {
+      if (field === 'image' && hasImageFile) {
+        continue;
+      }
+
       if (payload[field] === undefined || payload[field] === null || payload[field] === '') {
         errors.push(`${field} is required.`);
       }
@@ -75,19 +79,20 @@ function validatePayload(payload, { partial = false } = {}) {
 function createValidator({ partial }) {
   return (req, _res, next) => {
     const payload = req.body || {};
+    const hasImageFile = Boolean(req.file);
 
-    if (!partial && !req.file && !isNonEmptyString(payload.image)) {
+    if (!partial && !hasImageFile && !isNonEmptyString(payload.image)) {
       const error = new Error('Product validation failed.');
       error.statusCode = 400;
       error.details = ['image is required (upload file or provide image URL).'];
       return next(error);
     }
 
-    if (req.file) {
+    if (hasImageFile) {
       delete payload.image;
     }
 
-    const errors = validatePayload(payload, { partial });
+    const errors = validatePayload(payload, { partial, hasImageFile });
     if (errors.length > 0) {
       const error = new Error('Product validation failed.');
       error.statusCode = 400;

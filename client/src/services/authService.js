@@ -28,14 +28,9 @@ const authService = {
 
   async loginWithGoogle(googleAuthPayload) {
     const response = await httpClient.post('/auth/google', {
-      idToken: googleAuthPayload.idToken,
-      provider: 'google',
-      profile: {
-        email: googleAuthPayload.email,
-        fullName: googleAuthPayload.displayName,
-        photoURL: googleAuthPayload.photoURL,
-        firebaseUid: googleAuthPayload.firebaseUid
-      }
+      name: googleAuthPayload.displayName || googleAuthPayload.email || 'Google User',
+      email: googleAuthPayload.email,
+      googleId: googleAuthPayload.firebaseUid
     });
 
     return response.data?.data;

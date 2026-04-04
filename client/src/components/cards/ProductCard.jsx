@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
+import { Link } from 'react-router-dom';
 import { useCart } from '../../contexts/CartContext.jsx';
 import { useWishlist } from '../../contexts/WishlistContext.jsx';
 import SmartImage from '../common/SmartImage.jsx';
@@ -29,6 +30,10 @@ function resolveOriginalPrice(product, currentPrice) {
 }
 
 function ProductCard({ product, index, animation, onAddToCart }) {
+  const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+  const [selectedVariantId, setSelectedVariantId] = useState(
+    hasVariants ? String(product.variants[0]._id || 0) : null
+  );
   const [quantity, setQuantity] = useState(1);
   const [isAdded, setIsAdded] = useState(false);
   const [cartBurst, setCartBurst] = useState(false);
@@ -37,12 +42,22 @@ function ProductCard({ product, index, animation, onAddToCart }) {
   const { addToWishlist, removeFromWishlist, isWishlisted, buildWishlistId } = useWishlist();
   const wishlistId = buildWishlistId(product);
   const isFavorite = isWishlisted(wishlistId);
+  const productDetailPath = `/product/${product?._id || product?.id || ''}`;
+
+  // Resolve active variant or fall back to base product price
+  const selectedVariant = hasVariants
+    ? product.variants.find((v) => String(v._id || v.weight) === selectedVariantId) ||
+      product.variants[0]
+    : null;
+
+  const activePrice = selectedVariant ? selectedVariant.price : product.price;
+  const activeStock = selectedVariant ? selectedVariant.stock : product.stock;
 
   const discountValue = Math.max(0, Number(product.discountPercent ?? product.discount ?? 0));
   const discountText =
     discountValue > 0 ? product.discountLabel || `${discountValue}% OFF` : product.discountLabel || 'Fresh Stock';
-  const numericCurrentPrice = Number(product.price);
-  const currentPrice = formatCurrency(product.price);
+  const numericCurrentPrice = Number(activePrice);
+  const currentPrice = formatCurrency(activePrice);
   const originalPriceValue = resolveOriginalPrice(product, numericCurrentPrice);
   const originalPrice = originalPriceValue ? formatCurrency(originalPriceValue) : '';
   const ratingValue = Number(product.rating ?? 4.8);
@@ -53,14 +68,17 @@ function ProductCard({ product, index, animation, onAddToCart }) {
   const increaseQty = () => setQuantity((value) => Math.min(20, value + 1));
 
   const handleAddToCart = () => {
-    addToCart(product, quantity);
+    const cartItem = selectedVariant
+      ? { ...product, price: selectedVariant.price, selectedVariant }
+      : product;
+    addToCart(cartItem, quantity);
     setIsAdded(true);
     setCartBurst(true);
     if (typeof onAddToCart === 'function') {
-      onAddToCart({ product, quantity });
+      onAddToCart({ product: cartItem, quantity });
     }
 
-    toast.success(`${product.name} added to cart`);
+    toast.success(`${product.name}${selectedVariant ? ` (${selectedVariant.weight})` : ''} added to cart`);
 
     window.setTimeout(() => {
       setIsAdded(false);
@@ -149,11 +167,13 @@ function ProductCard({ product, index, animation, onAddToCart }) {
           </AnimatePresence>
         </motion.button>
 
-        <SmartImage
-          src={product.image}
-          alt={product.name}
-          className="h-56 w-full object-cover transition duration-700 group-hover:scale-110"
-        />
+        <Link to={productDetailPath} aria-label={`View details for ${product.name}`}>
+          <SmartImage
+            src={product.image}
+            alt={product.name}
+            className="h-56 w-full object-cover transition duration-700 group-hover:scale-110"
+          />
+        </Link>
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#2f1d0f]/35 via-[#2f1d0f]/5 to-transparent" />
       </div>
 
@@ -168,14 +188,42 @@ function ProductCard({ product, index, animation, onAddToCart }) {
           </div>
         </div>
 
-        <h3 className="text-[1.42rem] font-semibold leading-tight text-brand-900">{product.name}</h3>
+        <h3 className="text-[1.42rem] font-semibold leading-tight text-brand-900">
+          <Link to={productDetailPath} className="hover:text-brand-700" aria-label={`Open ${product.name} details`}>
+            {product.name}
+          </Link>
+        </h3>
         <p className="text-sm text-stone-600">{product.weight || product.description || 'Premium selection'}</p>
+
+        {/* Weight variant selector */}
+        {hasVariants && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {product.variants.map((v) => {
+              const vid = String(v._id || v.weight);
+              const isSelected = selectedVariantId === vid;
+              return (
+                <button
+                  key={vid}
+                  type="button"
+                  onClick={() => setSelectedVariantId(vid)}
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    isSelected
+                      ? 'border-brand-700 bg-brand-800 text-white'
+                      : 'border-brand-200 bg-white text-brand-700 hover:border-brand-400'
+                  }`}
+                >
+                  {v.weight}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="flex items-end gap-2 pt-1.5">
           <p className="text-2xl font-semibold text-brand-900">{currentPrice}</p>
           {originalPrice ? <p className="text-sm text-stone-500 line-through">{originalPrice}</p> : null}
           <span className="premium-chip ml-auto border-[#d7b184] bg-[#fff6e9] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-brand-700">
-            {Number(product.stock) > 0 ? 'In Stock' : 'Sold Out'}
+            {Number(activeStock) > 0 ? 'In Stock' : 'Sold Out'}
           </span>
         </div>
 
