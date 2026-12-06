@@ -174,3 +174,12 @@ p {
     scroll-behavior: auto !important;
   }
 }
+
+/* Read-only pages: show change controls as unavailable, keep filters/tabs normal. */
+.read-only-page button:not([data-ro-ok]),
+.read-only-page select:not([data-ro-ok]),
+.read-only-page textarea,
+.read-only-page input:not([type="search"]):not([data-ro-ok]) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}

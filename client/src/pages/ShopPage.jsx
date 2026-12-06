@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import ProductCard from '../components/cards/ProductCard.jsx';
 import SkeletonCard from '../components/loaders/SkeletonCard.jsx';
@@ -9,7 +10,12 @@ function ShopPage() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [activeFilter, setActiveFilter] = useState('All');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeFilter = searchParams.get('category') || 'All';
+  const setActiveFilter = (cat) => {
+    if (cat === 'All') setSearchParams({}, { replace: true });
+    else setSearchParams({ category: cat }, { replace: true });
+  };
 
   useEffect(() => {
     let mounted = true;

@@ -8,7 +8,8 @@ import Otp from './otp.model.js';
 import User from '../users/users.model.js';
 
 const googleClient = new OAuth2Client(env.googleClientId || undefined);
-const ADMIN_ROLES = ['admin', 'superadmin'];
+// Roles allowed to sign in through the staff/admin login page.
+const ADMIN_ROLES = ['admin', 'superadmin', 'inventory_manager', 'staff', 'delivery'];
 
 function sanitizeUser(userDoc) {
   return {

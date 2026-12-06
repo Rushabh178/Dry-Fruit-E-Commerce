@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
+import { useLiveVersion } from '../components/live/Live.jsx';
 import { SkeletonRow } from '../components/loaders/SkeletonCard.jsx';
+import { getHomepageSettings, updateProductDefaults } from '../services/site/siteApi.js';
 import {
   createAdminProduct,
   deleteAdminProduct,
@@ -18,8 +20,16 @@ const INITIAL_FORM = {
   rating: '0',
   reviewsCount: '0',
   featured: false,
+  benefits: '',
+  storageInstructions: '',
+  deliveryInfo: '',
   variants: [] // [{ weight, price, stock }]
 };
+
+const STANDARD_CATEGORIES = ['Nuts', 'Dried Fruits', 'Gift Boxes'];
+const ADD_NEW = '__add_new__';
+
+const linesOf = (text) => String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
 function formatCurrency(value) {
   const amount = Number(value);
@@ -37,6 +47,48 @@ function AdminProductsPage() {
   const [imagePreview, setImagePreview] = useState('');
 
   const isEditing = Boolean(editingId);
+  const liveVersion = useLiveVersion();
+  const [defaults, setDefaults] = useState({ deliveryInfo: '', storageInstructions: '' });
+  const [savingDefaults, setSavingDefaults] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [showDefaults, setShowDefaults] = useState(false);
+
+  useEffect(() => {
+    getHomepageSettings()
+      .then((site) => {
+        const d = site?.productDefaults || {};
+        setDefaults({
+          deliveryInfo: (d.deliveryInfo || []).join('\n'),
+          storageInstructions: (d.storageInstructions || []).join('\n')
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveDefaults = async () => {
+    setSavingDefaults(true);
+    try {
+      await updateProductDefaults({
+        deliveryInfo: linesOf(defaults.deliveryInfo),
+        storageInstructions: linesOf(defaults.storageInstructions)
+      });
+      toast.success('Saved — applies to every product without its own text.');
+    } catch (requestError) {
+      toast.error(requestError?.response?.data?.message || 'Unable to save defaults.');
+    } finally {
+      setSavingDefaults(false);
+    }
+  };
+
+  // One standard list: built-in categories + any already used by products (case-insensitive, no duplicates).
+  const categoryOptions = useMemo(() => {
+    const seen = new Map();
+    [...STANDARD_CATEGORIES, ...products.map((p) => String(p.category || '').trim()), form.category.trim()]
+      .filter(Boolean)
+      .forEach((c) => { if (!seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c); });
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  }, [products, form.category]);
 
   const sortedProducts = useMemo(
     () => [...products].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)),
@@ -50,10 +102,10 @@ function AdminProductsPage() {
       .then((data) => {
         if (!mounted) return;
         setProducts(Array.isArray(data) ? data : []);
+        setError('');
       })
       .catch(() => {
         if (!mounted) return;
-        setProducts([]);
         setError('Unable to load products.');
       })
       .finally(() => {
@@ -65,7 +117,7 @@ function AdminProductsPage() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [liveVersion]);
 
   const setField = (field) => (event) => {
     const value = field === 'featured' ? event.target.checked : event.target.value;
@@ -73,13 +125,26 @@ function AdminProductsPage() {
   };
 
   const resetForm = () => {
+    setShowForm(false);
+    setAddingCategory(false);
     setEditingId('');
     setForm(INITIAL_FORM);
     setImageFile(null);
     setImagePreview('');
   };
 
+  const openNew = () => {
+    setAddingCategory(false);
+    setEditingId('');
+    setForm(INITIAL_FORM);
+    setImageFile(null);
+    setImagePreview('');
+    setShowForm(true);
+  };
+
   const startEdit = (product) => {
+    setAddingCategory(false);
+    setShowForm(true);
     setEditingId(String(product._id));
     setForm({
       name: product.name || '',
@@ -91,6 +156,9 @@ function AdminProductsPage() {
       rating: String(product.rating ?? 0),
       reviewsCount: String(product.reviewsCount ?? 0),
       featured: Boolean(product.featured),
+      benefits: (product.benefits || []).join('\n'),
+      storageInstructions: (product.storageInstructions || []).join('\n'),
+      deliveryInfo: (product.deliveryInfo || []).join('\n'),
       variants: Array.isArray(product.variants) ? product.variants.map((v) => ({
         weight: v.weight || '',
         price: String(v.price ?? ''),
@@ -125,11 +193,16 @@ function AdminProductsPage() {
       formData.append('price', String(form.price).trim());
       formData.append('discount', String(form.discount).trim());
       formData.append('stock', String(form.stock).trim());
-      formData.append('category', form.category.trim());
+      const typedCategory = form.category.trim();
+      const matched = categoryOptions.find((c) => c.toLowerCase() === typedCategory.toLowerCase());
+      formData.append('category', matched || typedCategory);
       formData.append('description', form.description.trim());
       formData.append('rating', String(form.rating).trim());
       formData.append('reviewsCount', String(form.reviewsCount).trim());
       formData.append('featured', String(Boolean(form.featured)));
+      formData.append('benefits', JSON.stringify(linesOf(form.benefits)));
+      formData.append('storageInstructions', JSON.stringify(linesOf(form.storageInstructions)));
+      formData.append('deliveryInfo', JSON.stringify(linesOf(form.deliveryInfo)));
       formData.append(
         'variants',
         JSON.stringify(
@@ -182,9 +255,67 @@ function AdminProductsPage() {
 
   return (
     <section className="space-y-4 pb-20">
-      <h2 className="text-3xl font-semibold text-brand-900">Admin Products</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-3xl font-semibold text-brand-900">Admin Products</h2>
+        <button
+          type="button"
+          onClick={openNew}
+          className="inline-flex min-h-11 items-center justify-center rounded-full bg-brand-800 px-5 py-2 text-sm font-semibold text-white"
+        >
+          + Add Product
+        </button>
+      </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
+      <article className="rounded-[24px] border border-white/80 bg-white/90 p-5 shadow-premium">
+        <button
+          type="button"
+          onClick={() => setShowDefaults((v) => !v)}
+          aria-expanded={showDefaults}
+          className="flex w-full items-center justify-between gap-3 text-left"
+        >
+          <span>
+            <span className="block text-xl font-semibold text-brand-900">Product page text for all products</span>
+            <span className="mt-1 block text-sm text-stone-500">
+              Store-wide delivery &amp; storage text. A product can override it in its own form.
+            </span>
+          </span>
+          <span className="shrink-0 rounded-full border border-brand-200 px-3 py-1 text-xs font-semibold text-brand-700">
+            {showDefaults ? 'Hide' : 'Edit'}
+          </span>
+        </button>
+        {showDefaults ? (<>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <label className="block space-y-1 text-sm font-medium text-stone-700">
+            <span>Delivery info (all products)</span>
+            <textarea
+              rows={5}
+              value={defaults.deliveryInfo}
+              onChange={(e) => setDefaults((d) => ({ ...d, deliveryInfo: e.target.value }))}
+              className="w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 py-2 text-sm text-brand-900 outline-none"
+            />
+          </label>
+          <label className="block space-y-1 text-sm font-medium text-stone-700">
+            <span>Storage instructions (all products)</span>
+            <textarea
+              rows={5}
+              value={defaults.storageInstructions}
+              onChange={(e) => setDefaults((d) => ({ ...d, storageInstructions: e.target.value }))}
+              className="w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 py-2 text-sm text-brand-900 outline-none"
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          onClick={saveDefaults}
+          disabled={savingDefaults}
+          className="mt-3 inline-flex min-h-11 items-center justify-center rounded-full bg-brand-800 px-5 py-2 text-sm font-semibold text-white disabled:opacity-70"
+        >
+          {savingDefaults ? 'Saving...' : 'Save for all products'}
+        </button>
+        </>) : null}
+      </article>
+
+      <div>
         <article className="rounded-[24px] border border-white/80 bg-white/90 p-5 shadow-premium">
           <h3 className="text-xl font-semibold text-brand-900">Product Catalog</h3>
 
@@ -194,12 +325,12 @@ function AdminProductsPage() {
             <table className="w-full min-w-[640px] text-left text-sm">
               <thead>
                 <tr className="border-b border-brand-100 text-brand-700">
-                  <th className="pb-2 font-semibold">Image</th>
-                  <th className="pb-2 font-semibold">Product</th>
-                  <th className="pb-2 font-semibold">Category</th>
-                  <th className="pb-2 font-semibold">Price</th>
-                  <th className="pb-2 font-semibold">Stock</th>
-                  <th className="pb-2 font-semibold">Actions</th>
+                  <th className="pb-2 pr-3 font-semibold">Image</th>
+                  <th className="pb-2 pr-3 font-semibold">Product</th>
+                  <th className="pb-2 pr-3 font-semibold">Category</th>
+                  <th className="pb-2 pr-3 font-semibold">Price</th>
+                  <th className="pb-2 pr-3 font-semibold">Stock</th>
+                  <th className="pb-2 text-right font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -207,19 +338,19 @@ function AdminProductsPage() {
                   ? Array.from({ length: 5 }).map((_, index) => <SkeletonRow key={`product-row-${index}`} cols={6} />)
                   : sortedProducts.map((product) => (
                       <tr key={product._id} className="border-b border-brand-50 last:border-0">
-                        <td className="py-3">
+                        <td className="py-3 pr-3">
                           <img
                             src={product.image}
                             alt={product.name}
-                            className="h-10 w-10 rounded-xl border border-brand-100 object-cover"
+                            className="h-12 w-12 rounded-xl border border-brand-100 object-cover"
                           />
                         </td>
-                        <td className="py-3 font-medium text-brand-900">{product.name}</td>
-                        <td className="py-3 text-stone-700">{product.category}</td>
-                        <td className="py-3 text-stone-700">{formatCurrency(product.price)}</td>
-                        <td className="py-3 text-stone-700">{product.stock}</td>
+                        <td className="py-3 pr-3 font-medium text-brand-900">{product.name}</td>
+                        <td className="py-3 pr-3 text-stone-700">{product.category}</td>
+                        <td className="py-3 pr-3 text-stone-700">{formatCurrency(product.price)}</td>
+                        <td className="py-3 pr-3 text-stone-700">{product.stock}</td>
                         <td className="py-3">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => startEdit(product)}
@@ -243,9 +374,16 @@ function AdminProductsPage() {
           </div>
         </article>
 
-        <form onSubmit={handleSubmit} className="space-y-3 rounded-[24px] border border-white/80 bg-white/90 p-5 shadow-premium">
-          <h3 className="text-xl font-semibold text-brand-900">{isEditing ? 'Edit Product' : 'Add Product'}</h3>
-
+        {showForm ? (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onMouseDown={(e) => { if (e.target === e.currentTarget) resetForm(); }}>
+        <form onSubmit={handleSubmit} className="flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
+          <div className="flex items-center justify-between border-b border-brand-100 px-5 py-4">
+            <h3 className="text-xl font-semibold text-brand-900">{isEditing ? 'Edit Product' : 'Add Product'}</h3>
+            <button type="button" onClick={resetForm} aria-label="Close" className="rounded-full border border-brand-200 px-3 py-1 text-sm font-semibold text-brand-700">✕</button>
+          </div>
+          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-brand-600">Basics</p>
+          <div className="grid gap-3 sm:grid-cols-2">
           {[
             { field: 'name', label: 'Name' },
             { field: 'category', label: 'Category' },
@@ -254,8 +392,39 @@ function AdminProductsPage() {
             { field: 'stock', label: 'Stock', type: 'number' },
             { field: 'rating', label: 'Rating', type: 'number' },
             { field: 'reviewsCount', label: 'Reviews Count', type: 'number' }
-          ].map(({ field, label, type = 'text' }) => (
+          ].map(({ field, label, type = 'text' }) => field === 'category' ? (
             <label key={field} className="block space-y-1 text-sm font-medium text-stone-700">
+              <span>{label}</span>
+              {addingCategory ? (
+                <div className="flex gap-2">
+                  <input
+                    autoFocus
+                    value={form.category}
+                    onChange={setField('category')}
+                    placeholder="New category name"
+                    className="h-11 w-full min-w-0 rounded-2xl border border-brand-200 bg-brand-50/70 px-3 text-sm text-brand-900 outline-none"
+                  />
+                  <button type="button" onClick={() => { setAddingCategory(false); setForm((f) => ({ ...f, category: '' })); }}
+                    className="rounded-full border border-brand-200 px-3 text-xs font-semibold text-brand-700">Cancel</button>
+                </div>
+              ) : (
+                <select
+                  required
+                  value={form.category}
+                  onChange={(e) => {
+                    if (e.target.value === ADD_NEW) { setAddingCategory(true); setForm((f) => ({ ...f, category: '' })); }
+                    else setForm((f) => ({ ...f, category: e.target.value }));
+                  }}
+                  className="h-11 w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 text-sm text-brand-900 outline-none"
+                >
+                  <option value="" disabled>Select category</option>
+                  {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                  <option value={ADD_NEW}>+ Add new category…</option>
+                </select>
+              )}
+            </label>
+          ) : (
+            <label key={field} className={`block space-y-1 text-sm font-medium text-stone-700 ${field === 'name' ? 'sm:col-span-2' : ''}`}>
               <span>{label}</span>
               <input
                 type={type}
@@ -265,7 +434,9 @@ function AdminProductsPage() {
               />
             </label>
           ))}
+          </div>
 
+          <p className="pt-2 text-xs font-semibold uppercase tracking-[0.12em] text-brand-600">Product page text</p>
           <label className="block space-y-1 text-sm font-medium text-stone-700">
             <span>Description</span>
             <textarea
@@ -275,6 +446,23 @@ function AdminProductsPage() {
               className="w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 py-2 text-sm text-brand-900 outline-none"
             />
           </label>
+
+          {[
+            { field: 'benefits', label: 'Benefits', hint: 'One per line. Leave blank for automatic text based on the category.' },
+            { field: 'storageInstructions', label: 'Storage instructions', hint: 'One per line. Blank = the store-wide text above.' },
+            { field: 'deliveryInfo', label: 'Delivery info', hint: 'One per line. Blank = the store-wide text above.' }
+          ].map(({ field, label, hint }) => (
+            <label key={field} className="block space-y-1 text-sm font-medium text-stone-700">
+              <span>{label}</span>
+              <textarea
+                rows={3}
+                value={form[field]}
+                onChange={setField(field)}
+                className="w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 py-2 text-sm text-brand-900 outline-none"
+              />
+              <span className="block text-xs font-normal text-stone-500">{hint}</span>
+            </label>
+          ))}
 
           <label className="block space-y-1 text-sm font-medium text-stone-700">
             <span>Image Upload</span>
@@ -377,7 +565,8 @@ function AdminProductsPage() {
             )}
           </div>
 
-          <div className="flex gap-2">
+          </div>
+          <div className="flex gap-2 border-t border-brand-100 px-5 py-3">
             <button
               type="submit"
               disabled={isSaving}
@@ -385,17 +574,17 @@ function AdminProductsPage() {
             >
               {isSaving ? 'Saving...' : isEditing ? 'Update Product' : 'Create Product'}
             </button>
-            {isEditing ? (
-              <button
-                type="button"
-                onClick={resetForm}
-                className="inline-flex min-h-11 items-center justify-center rounded-full border border-brand-200 bg-white px-4 py-2 text-sm font-semibold text-brand-800"
-              >
-                Cancel
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={resetForm}
+              className="inline-flex min-h-11 items-center justify-center rounded-full border border-brand-200 bg-white px-4 py-2 text-sm font-semibold text-brand-800"
+            >
+              Cancel
+            </button>
           </div>
         </form>
+        </div>
+        ) : null}
       </div>
     </section>
   );

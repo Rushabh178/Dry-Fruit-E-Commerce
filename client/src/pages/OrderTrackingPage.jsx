@@ -50,14 +50,27 @@ function OrderTrackingPage() {
   }, [tracking?.expectedDeliveryDate]);
 
   useEffect(() => {
-    getOrderTracking(orderId)
-      .then((data) => setTracking(data))
-      .catch(() => {
-        setTracking({ orderId, timeline: [], orderStatus: '' });
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
+    let mounted = true;
+    const load = () =>
+      getOrderTracking(orderId)
+        .then((data) => mounted && setTracking(data))
+        .catch(() => {
+          if (mounted) setTracking((current) => current || { orderId, timeline: [], orderStatus: '' });
+        })
+        .finally(() => {
+          if (mounted) setIsLoading(false);
+        });
+
+    load();
+    // While the parcel is on its way, refresh so the delivery code appears without a manual reload.
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, 20000);
+
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
   }, [orderId]);
 
   const handleReorder = () => {
@@ -121,6 +134,7 @@ function OrderTrackingPage() {
             </span>
           </article>
 
+          {!['Delivered', 'Cancelled'].includes(tracking?.orderStatus) ? (
           <article className="rounded-[24px] border border-brand-100 bg-white p-4 shadow-premium sm:col-span-2">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand-700">Expected Delivery</p>
             <p className="mt-3 text-lg font-semibold text-brand-900">{expectedDeliveryText}</p>
@@ -128,6 +142,7 @@ function OrderTrackingPage() {
               We update this estimate as your parcel moves through fulfilment.
             </p>
           </article>
+          ) : null}
 
           {tracking?.shippingAddress ? (
             <article className="rounded-[24px] border border-brand-100 bg-white p-4 shadow-premium sm:col-span-2 xl:col-span-4">
@@ -143,6 +158,27 @@ function OrderTrackingPage() {
             </article>
           ) : null}
         </div>
+      ) : null}
+
+      {!isLoading && tracking?.deliveryOtp ? (
+        <article className="rounded-[24px] border border-amber-300 bg-amber-50 p-5 shadow-premium">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-amber-800">Your delivery code</p>
+          <p className="mt-2 font-mono text-4xl font-bold tracking-[0.4em] text-amber-900">{tracking.deliveryOtp}</p>
+          <p className="mt-2 text-sm text-amber-900/80">
+            Your order is out for delivery. Tell this code to the delivery person <strong>only after you have received your order</strong>.
+          </p>
+        </article>
+      ) : null}
+
+      {!isLoading && tracking?.deliveryProofUrl ? (
+        <article className="rounded-[24px] border border-emerald-200 bg-emerald-50/60 p-4 shadow-premium">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-800">Proof of delivery</p>
+          <img
+            src={tracking.deliveryProofUrl}
+            alt="Photo taken at delivery"
+            className="mt-3 max-h-72 w-full rounded-2xl object-cover sm:w-auto"
+          />
+        </article>
       ) : null}
 
       {!isLoading ? (

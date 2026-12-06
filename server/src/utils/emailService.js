@@ -94,6 +94,36 @@ export async function sendOrderConfirmationEmail({ to, customerName, order, invo
   });
 }
 
+export async function sendDeliveryOtpEmail({ to, customerName, order, otp }) {
+  if (!to) return;
+
+  const orderRef = String(order._id).slice(-8).toUpperCase();
+  await sendMailWithFallback({
+    to,
+    subject: `Your order #${orderRef} is out for delivery – NutriGold`,
+    text:
+      `Hi ${customerName || 'Customer'},
+
+` +
+      `Your NutriGold order #${orderRef} is out for delivery.
+` +
+      `Delivery code: ${otp}
+
+` +
+      'Share this code with the delivery person only when you have received your order.',
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#333">
+        <h2 style="color:#6f4724;margin-bottom:12px">Your order is out for delivery</h2>
+        <p>Hi <strong>${customerName || 'Customer'}</strong>,</p>
+        <p>Your NutriGold order <strong>#${orderRef}</strong> is on its way.</p>
+        <p>Your delivery code:</p>
+        <div style="font-size:36px;font-weight:700;letter-spacing:12px;color:#6f4724;padding:8px 0">${otp}</div>
+        <p style="font-size:13px;color:#888">Tell this code to the delivery person <strong>only after</strong> you have received your order. It is also shown on your order tracking page.</p>
+      </div>
+    `
+  });
+}
+
 export async function sendOrderStatusEmail({ to, customerName, order, previousStatus }) {
   if (!to) return;
 

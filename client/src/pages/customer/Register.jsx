@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion';
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 
 const initialValues = {
@@ -45,7 +45,10 @@ function validate(values) {
 
 function RegisterPage() {
 	const navigate = useNavigate();
+	const location = useLocation();
 	const { register } = useAuth();
+	const from = location.state?.from;
+	const redirectTo = from?.pathname ? `${from.pathname}${from.search || ''}${from.hash || ''}` : '/';
 	const [values, setValues] = useState(initialValues);
 	const [errors, setErrors] = useState({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
@@ -99,7 +102,7 @@ function RegisterPage() {
 			});
 
 			toast.success('Account created successfully. Welcome to NutriGold.');
-			navigate('/', { replace: true });
+			navigate(redirectTo, { replace: true });
 		} catch (error) {
 			toast.error(error?.response?.data?.message || error?.message || 'Unable to create account right now.');
 		} finally {
@@ -244,7 +247,7 @@ function RegisterPage() {
 
 					<p className="text-center text-sm text-stone-700">
 						Already have an account?{' '}
-						<Link to="/login" className="font-semibold text-brand-700 hover:text-brand-800">
+						<Link to="/login" state={location.state} className="font-semibold text-brand-700 hover:text-brand-800">
 							Sign in
 						</Link>
 					</p>

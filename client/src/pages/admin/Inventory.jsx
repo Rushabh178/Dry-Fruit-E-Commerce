@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
+import { useLiveVersion } from '../../components/live/Live.jsx';
 import { listAdminProducts, updateAdminProduct } from '../../services/products/adminProductsApi.js';
 
 function statusClass(stock) {
@@ -14,6 +15,16 @@ function statusLabel(stock) {
   return 'In stock';
 }
 
+/** Lowest stock across the base stock and every weight variant, plus which one it is. */
+function worstStock(product) {
+  let worst = { stock: Number(product.stock || 0), where: '' };
+  for (const variant of product.variants || []) {
+    const stock = Number(variant.stock || 0);
+    if (stock < worst.stock) worst = { stock, where: variant.weight };
+  }
+  return worst;
+}
+
 export default function AdminInventoryPage() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -22,7 +33,6 @@ export default function AdminInventoryPage() {
   const [stockFilter, setStockFilter] = useState('all');
 
   async function loadInventory() {
-    setLoading(true);
     try {
       const data = await listAdminProducts();
       setProducts(Array.isArray(data) ? data : []);
@@ -34,20 +44,21 @@ export default function AdminInventoryPage() {
     }
   }
 
+  const liveVersion = useLiveVersion();
   useEffect(() => {
     loadInventory();
-  }, []);
+  }, [liveVersion]);
 
   const totals = useMemo(() => {
-    const out = products.filter((p) => Number(p.stock || 0) <= 0).length;
-    const low = products.filter((p) => Number(p.stock || 0) > 0 && Number(p.stock || 0) <= 10).length;
+    const out = products.filter((p) => worstStock(p).stock <= 0).length;
+    const low = products.filter((p) => worstStock(p).stock > 0 && worstStock(p).stock <= 10).length;
     return { total: products.length, out, low };
   }, [products]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
-      const stock = Number(p.stock || 0);
+      const stock = worstStock(p).stock;
       const searchMatch = !q || p.name?.toLowerCase().includes(q) || p.category?.toLowerCase().includes(q);
       const stockMatch =
         stockFilter === 'all' ||
@@ -118,6 +129,7 @@ export default function AdminInventoryPage() {
           <button
             key={f.key}
             type="button"
+            data-ro-ok
             onClick={() => setStockFilter(f.key)}
             className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
               stockFilter === f.key
@@ -152,8 +164,9 @@ export default function AdminInventoryPage() {
                   <div className="min-w-[260px]">
                     <p className="text-base font-semibold text-brand-900">{product.name}</p>
                     <p className="text-xs text-brand-600">{product.category}</p>
-                    <span className={`mt-2 inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(Number(product.stock || 0))}`}>
-                      {statusLabel(Number(product.stock || 0))}
+                    <span className={`mt-2 inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(worstStock(product).stock)}`}>
+                      {statusLabel(worstStock(product).stock)}
+                      {worstStock(product).stock <= 10 && worstStock(product).where ? ` · ${worstStock(product).where}` : ''}
                     </span>
                   </div>
 
@@ -194,6 +207,7 @@ export default function AdminInventoryPage() {
                           <th className="pb-2">Variant</th>
                           <th className="pb-2">Price</th>
                           <th className="pb-2">Stock</th>
+                          <th className="pb-2">Status</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -219,6 +233,11 @@ export default function AdminInventoryPage() {
                                 }}
                                 className="h-8 w-20 rounded-md border border-brand-200 px-2 text-sm"
                               />
+                            </td>
+                            <td className="py-2">
+                              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusClass(Number(variant.stock || 0))}`}>
+                                {statusLabel(Number(variant.stock || 0))}
+                              </span>
                             </td>
                           </tr>
                         ))}

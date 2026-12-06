@@ -28,6 +28,10 @@ const env = {
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || '',
   cloudinaryFolder: process.env.CLOUDINARY_PRODUCTS_FOLDER || 'nutrigold/products',
+  // Image storage on AWS S3 (used instead of Cloudinary when S3_BUCKET is set)
+  s3Bucket: process.env.S3_BUCKET || '',
+  s3PublicUrl: process.env.S3_PUBLIC_URL || '',
+  awsRegion: process.env.AWS_REGION || 'ap-south-1',
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',

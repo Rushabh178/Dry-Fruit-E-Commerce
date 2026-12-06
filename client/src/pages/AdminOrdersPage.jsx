@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
+import { useLiveVersion } from '../components/live/Live.jsx';
+import { getAdminRole } from '../services/admin/adminSession.js';
 import { listAdminOrders, updateOrderStatus } from '../services/orders/ordersApi.js';
+import { assignOrderDelivery, broadcastOrderDelivery, listDeliveryAgents } from '../services/staff/staffApi.js';
 
 const ORDER_STATUSES = [
   'Placed',
@@ -48,6 +51,18 @@ function getAllowedNextStatuses(current) {
   return allowed;
 }
 
+function canAssign(order) {
+  return (
+    !order.paymentPending &&
+    !['Cancelled', 'Delivered', 'Out for Delivery'].includes(order.orderStatus)
+  );
+}
+
+function formatCountdown(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
 function formatDate(dateStr) {
   if (!dateStr) return '—';
   return new Date(dateStr).toLocaleDateString('en-IN', {
@@ -92,20 +107,41 @@ function AdminOrdersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [agents, setAgents] = useState([]);
+  const [assigningId, setAssigningId] = useState('');
+  const [needsAssignmentOnly, setNeedsAssignmentOnly] = useState(false);
+  const [dispatchFor, setDispatchFor] = useState(null); // { order, nextStatus }
+  const [pickedAgent, setPickedAgent] = useState('');
+  const [now, setNow] = useState(Date.now());
 
+  // Ticks the "waiting for a delivery person" countdowns.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  // Only admins may force an order to Delivered; staff leave that to the delivery person (OTP).
+  const isInventoryManager = !['admin', 'superadmin'].includes(getAdminRole());
+
+  useEffect(() => {
+    listDeliveryAgents()
+      .then((data) => setAgents(Array.isArray(data) ? data : []))
+      .catch(() => setAgents([]));
+  }, []);
+
+  const liveVersion = useLiveVersion();
   useEffect(() => {
     listAdminOrders()
       .then((data) => setOrders(Array.isArray(data) ? data : []))
       .catch(() => {
-        toast.error('Failed to load orders.');
-        setOrders([]);
+        if (liveVersion === 0) toast.error('Failed to load orders.');
       })
       .finally(() => setIsLoading(false));
-  }, []);
+  }, [liveVersion]);
 
   const filtered = useMemo(() => {
     return orders.filter((order) => {
       if (statusFilter !== 'all' && order.orderStatus !== statusFilter) return false;
+      if (needsAssignmentOnly && !(canAssign(order) && !order.assignedTo)) return false;
       if (paymentFilter !== 'all' && (order.payment?.status || 'none') !== paymentFilter) return false;
       if (search) {
         const q = search.toLowerCase();
@@ -116,7 +152,7 @@ function AdminOrdersPage() {
       }
       return true;
     });
-  }, [orders, statusFilter, paymentFilter, search]);
+  }, [orders, statusFilter, paymentFilter, search, needsAssignmentOnly]);
 
   const counts = useMemo(() => {
     const map = { all: orders.length };
@@ -127,6 +163,13 @@ function AdminOrdersPage() {
   }, [orders]);
 
   async function handleStatusChange(orderId, nextStatus) {
+    const order = orders.find((o) => o._id === orderId);
+    // Shipping needs someone to carry it: ask who (or offer it to everyone).
+    if (['Shipped', 'Out for Delivery'].includes(nextStatus) && order && !order.assignedTo) {
+      setPickedAgent('');
+      setDispatchFor({ order, nextStatus });
+      return;
+    }
     setUpdatingId(orderId);
     try {
       const updated = await updateOrderStatus(orderId, nextStatus);
@@ -141,7 +184,47 @@ function AdminOrdersPage() {
     }
   }
 
-  const hasActiveFilters = statusFilter !== 'all' || paymentFilter !== 'all' || search;
+  async function handleAssign(orderId, agentId) {
+    if (!agentId) return;
+    setAssigningId(orderId);
+    try {
+      const result = await assignOrderDelivery(orderId, agentId);
+      setOrders((prev) =>
+        prev.map((o) =>
+          o._id === orderId
+            ? { ...o, orderStatus: result.orderStatus, assignedTo: result.assignedTo, assignedAt: result.assignedAt }
+            : o
+        )
+      );
+      toast.success(`Assigned to ${result.assignedTo?.name}`);
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Unable to assign order.');
+    } finally {
+      setAssigningId('');
+    }
+  }
+
+  async function handleBroadcast(orderId) {
+    setAssigningId(orderId);
+    try {
+      const result = await broadcastOrderDelivery(orderId);
+      setOrders((prev) => prev.map((o) => (o._id === orderId ? { ...o, dispatch: result.dispatch } : o)));
+      toast.success(`Sent to ${result.notified} delivery staff — waiting up to 10 minutes.`);
+      setDispatchFor(null);
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Unable to notify delivery staff.');
+    } finally {
+      setAssigningId('');
+    }
+  }
+
+  async function handleModalAssign() {
+    if (!pickedAgent || !dispatchFor) return;
+    await handleAssign(dispatchFor.order._id, pickedAgent);
+    setDispatchFor(null);
+  }
+
+  const hasActiveFilters = statusFilter !== 'all' || paymentFilter !== 'all' || search || needsAssignmentOnly;
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-6 px-4 py-8 sm:px-6">
@@ -165,6 +248,7 @@ function AdminOrdersPage() {
           className="h-9 w-full rounded-full border border-brand-200 bg-white px-4 text-sm text-brand-900 placeholder:text-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-400 sm:w-64"
         />
         <select
+          data-ro-ok
           value={paymentFilter}
           onChange={(e) => setPaymentFilter(e.target.value)}
           className="h-9 rounded-full border border-brand-200 bg-white px-3 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-400"
@@ -179,11 +263,25 @@ function AdminOrdersPage() {
 
       {/* Order status pills */}
       <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          data-ro-ok
+          onClick={() => setNeedsAssignmentOnly((v) => !v)}
+          className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+            needsAssignmentOnly
+              ? 'bg-rose-600 text-white shadow'
+              : 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+          }`}
+        >
+          🔔 Needs delivery person (
+          {orders.filter((o) => canAssign(o) && !o.assignedTo).length})
+        </button>
         {[{ key: 'all', label: 'All' }, ...ORDER_STATUSES.map((s) => ({ key: s, label: s }))].map(
           ({ key, label }) => (
             <button
               key={key}
               type="button"
+              data-ro-ok
               onClick={() => setStatusFilter(key)}
               className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                 statusFilter === key
@@ -241,10 +339,12 @@ function AdminOrdersPage() {
             {hasActiveFilters && (
               <button
                 type="button"
+                data-ro-ok
                 onClick={() => {
                   setStatusFilter('all');
                   setPaymentFilter('all');
                   setSearch('');
+                  setNeedsAssignmentOnly(false);
                 }}
                 className="rounded-full border border-brand-200 px-5 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50"
               >
@@ -254,7 +354,7 @@ function AdminOrdersPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-sm">
+            <table className="w-full min-w-[1080px] text-sm">
               <thead>
                 <tr className="border-b border-brand-100 bg-brand-50/60 text-left text-xs font-semibold uppercase tracking-wide text-brand-600">
                   <th className="px-4 py-3">Order</th>
@@ -264,6 +364,7 @@ function AdminOrdersPage() {
                   <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Update Status</th>
+                  <th className="px-4 py-3">Delivery Person</th>
                   <th className="px-4 py-3 text-center">Items</th>
                 </tr>
               </thead>
@@ -314,7 +415,11 @@ function AdminOrdersPage() {
                               className="h-8 rounded-xl border border-brand-200 bg-white px-2 text-xs text-brand-900 focus:outline-none focus:ring-1 focus:ring-brand-400 disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               {ORDER_STATUSES.map((s) => (
-                                <option key={s} value={s} disabled={!allowed.includes(s)}>
+                                <option
+                                  key={s}
+                                  value={s}
+                                  disabled={!allowed.includes(s) || (isInventoryManager && s === 'Delivered')}
+                                >
                                   {s}
                                 </option>
                               ))}
@@ -324,6 +429,59 @@ function AdminOrdersPage() {
                             )}
                           </div>
                         </td>
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          {order.assignedTo ? (
+                            <p className="mb-1 text-xs font-semibold text-emerald-700">
+                              🚚 {order.assignedTo.name}
+                            </p>
+                          ) : null}
+                          {!order.assignedTo && order.dispatch?.status === 'open' ? (
+                            <p className="mb-1 text-xs font-semibold text-amber-700">
+                              ⏳ Waiting for a delivery person ·{' '}
+                              {formatCountdown(new Date(order.dispatch.expiresAt).getTime() - now)}
+                            </p>
+                          ) : null}
+                          {!order.assignedTo && order.dispatch?.status === 'escalated' ? (
+                            <p className="mb-1 rounded-lg bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700">
+                              ⏰ Nobody accepted — assign now
+                            </p>
+                          ) : null}
+                          {canAssign(order) ? (
+                            <div className="flex flex-col gap-1">
+                              <select
+                                value=""
+                                disabled={assigningId === order._id || agents.length === 0}
+                                onChange={(e) => handleAssign(order._id, e.target.value)}
+                                className="h-8 rounded-xl border border-brand-200 bg-white px-2 text-xs text-brand-900 focus:outline-none focus:ring-1 focus:ring-brand-400 disabled:opacity-60"
+                              >
+                                <option value="">
+                                  {assigningId === order._id
+                                    ? 'Working…'
+                                    : agents.length === 0
+                                    ? 'No delivery staff'
+                                    : order.assignedTo
+                                    ? 'Reassign…'
+                                    : 'Assign to…'}
+                                </option>
+                                {agents.map((agent) => (
+                                  <option key={agent.id} value={agent.id}>{agent.name}</option>
+                                ))}
+                              </select>
+                              {!order.assignedTo && order.dispatch?.status !== 'open' && agents.length > 0 ? (
+                                <button
+                                  type="button"
+                                  disabled={assigningId === order._id}
+                                  onClick={() => handleBroadcast(order._id)}
+                                  className="h-8 rounded-xl border border-amber-300 bg-amber-50 px-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+                                >
+                                  📢 {order.dispatch?.status === 'escalated' ? 'Offer to all again' : 'Offer to all'}
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : !order.assignedTo ? (
+                            <span className="text-xs text-brand-400">—</span>
+                          ) : null}
+                        </td>
                         <td className="px-4 py-3 text-center text-brand-600">
                           {order.items?.length || 0}
                         </td>
@@ -332,7 +490,7 @@ function AdminOrdersPage() {
                       {/* Expanded detail row */}
                       {isExpanded && (
                         <tr>
-                          <td colSpan={8} className="bg-brand-50/30 px-6 py-5">
+                          <td colSpan={9} className="bg-brand-50/30 px-6 py-5">
                             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
                               {/* Shipping */}
                               <div>
@@ -446,6 +604,66 @@ function AdminOrdersPage() {
           </div>
         )}
       </div>
+
+      {dispatchFor ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md space-y-4 rounded-[24px] bg-white p-5 shadow-premium">
+            <div>
+              <h3 className="text-xl font-semibold text-brand-900">Who will deliver this order?</h3>
+              <p className="text-sm text-stone-600">
+                #{String(dispatchFor.order._id).slice(-8).toUpperCase()} · {dispatchFor.order.shippingAddress?.fullName} · moving to{' '}
+                <strong>{dispatchFor.nextStatus}</strong>
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-2xl border border-brand-100 bg-brand-50/50 p-3">
+              <p className="text-sm font-semibold text-brand-900">Pick a delivery person</p>
+              <select
+                value={pickedAgent}
+                onChange={(e) => setPickedAgent(e.target.value)}
+                className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm"
+              >
+                <option value="">Select…</option>
+                {agents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>{agent.name}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!pickedAgent || assigningId === dispatchFor.order._id}
+                onClick={handleModalAssign}
+                className="w-full rounded-full bg-brand-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-900 disabled:opacity-50"
+              >
+                Assign &amp; ship
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
+              <p className="text-sm font-semibold text-amber-900">Or let delivery staff accept it</p>
+              <p className="text-xs text-amber-800">
+                Every delivery person gets a notification and the first to accept gets the order. If nobody accepts within
+                10 minutes you'll be alerted to assign it yourself.
+              </p>
+              <button
+                type="button"
+                disabled={assigningId === dispatchFor.order._id || agents.length === 0}
+                onClick={() => handleBroadcast(dispatchFor.order._id)}
+                className="w-full rounded-full border border-amber-400 bg-white px-4 py-2.5 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+              >
+                📢 Notify all delivery staff
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDispatchFor(null)}
+              className="w-full rounded-full border border-stone-200 px-4 py-2.5 text-sm font-semibold text-stone-600 hover:bg-stone-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

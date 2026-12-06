@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import usePermissions from '../../hooks/usePermissions.js';
+import { useLiveVersion } from '../../components/live/Live.jsx';
 import { motion } from 'framer-motion';
 import { SkeletonRow } from '../../components/loaders/SkeletonCard.jsx';
 import { fadeUp, staggerContainer } from '../../components/motion/animations.js';
-import {
-  createCoupon,
-  deleteCoupon,
-  getAdminCoupons,
-  updateCoupon
-} from '../../services/coupons/couponApi.js';
+import { getAdminCoupons } from '../../services/coupons/couponApi.js';
 import {
   exportAdminSalesReport,
   getAdminDashboardMetrics,
@@ -60,16 +58,9 @@ const SEVERITY_CLS = {
 
 const ACTIVITY_ICON = { order: '📦', user: '👤', product: '🌰', alert: '⚠️', coupon: '🏷️' };
 
-const INITIAL_COUPON_FORM = {
-  code: '',
-  discountType: 'percentage',
-  value: '',
-  minOrderValue: '',
-  usageLimit: '',
-  expiryDate: ''
-};
-
 // ── Sub-components ───────────────────────────────────────────────────────────
+
+const DASHBOARD_CUSTOMER_LIMIT = 10;
 
 function Badge({ label }) {
   const cls = STATUS_CLS[label] ?? 'bg-stone-50 border-stone-200 text-stone-700';
@@ -162,6 +153,9 @@ function SectionCard({ title, action, children }) {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminDashboard() {
+  const { loading: permLoading, can } = usePermissions();
+  const liveVersion = useLiveVersion();
+  const NO_ACCESS = 'You do not have access to this section.';
   const [orders, setOrders] = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersError, setOrdersError] = useState('');
@@ -170,6 +164,8 @@ export default function AdminDashboard() {
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
   const [usersError, setUsersError] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+  const [statusEvents, setStatusEvents] = useState([]);
   const [products, setProducts] = useState([]);
   const [dashboardMetrics, setDashboardMetrics] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
@@ -188,11 +184,8 @@ export default function AdminDashboard() {
   });
   const [productSavingId, setProductSavingId] = useState('');
   const [coupons, setCoupons] = useState([]);
-  const [couponForm, setCouponForm] = useState(INITIAL_COUPON_FORM);
   const [couponError, setCouponError] = useState('');
   const [couponsLoading, setCouponsLoading] = useState(true);
-  const [couponsSaving, setCouponsSaving] = useState(false);
-  const [editingCouponId, setEditingCouponId] = useState('');
   const [paymentReconciliation, setPaymentReconciliation] = useState(null);
   const [reconciliationLoading, setReconciliationLoading] = useState(true);
   const [reconciliationError, setReconciliationError] = useState('');
@@ -200,12 +193,29 @@ export default function AdminDashboard() {
   const [reportError, setReportError] = useState('');
 
   useEffect(() => {
+    if (permLoading) return undefined;
     let mounted = true;
+    if (!can('orders.view')) {
+      setOrdersError(NO_ACCESS);
+      setOrdersLoading(false);
+      return undefined;
+    }
 
     listAdminOrdersWithAuth()
       .then((data) => {
         if (!mounted) return;
         setOrders(Array.isArray(data) ? data.slice(0, 10) : []);
+        const events = (Array.isArray(data) ? data : []).flatMap((o) =>
+          (o.trackingHistory || []).map((e) => ({
+            key: `${o._id}-${e.status}-${e.time}`,
+            orderId: String(o._id).slice(-8).toUpperCase(),
+            customer: o.userId?.name || o.shippingAddress?.fullName || 'Customer',
+            status: e.status,
+            time: e.time
+          }))
+        );
+        events.sort((a, b) => new Date(b.time) - new Date(a.time));
+        setStatusEvents(events.slice(0, 8));
       })
       .catch(() => {
         if (!mounted) return;
@@ -216,10 +226,17 @@ export default function AdminDashboard() {
       });
 
     return () => { mounted = false; };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permLoading, liveVersion]);
 
   useEffect(() => {
+    if (permLoading) return undefined;
     let mounted = true;
+    if (!can('customers.view')) {
+      setUsersError(NO_ACCESS);
+      setUsersLoading(false);
+      return undefined;
+    }
 
     listAdminUsers()
       .then((data) => {
@@ -235,7 +252,8 @@ export default function AdminDashboard() {
       });
 
     return () => { mounted = false; };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permLoading, liveVersion]);
 
   useEffect(() => {
     let mounted = true;
@@ -259,10 +277,16 @@ export default function AdminDashboard() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [liveVersion]);
 
   useEffect(() => {
+    if (permLoading) return undefined;
     let mounted = true;
+    if (!can('payments.view')) {
+      setReconciliationError(NO_ACCESS);
+      setReconciliationLoading(false);
+      return undefined;
+    }
 
     getAdminPaymentReconciliation()
       .then((data) => {
@@ -282,10 +306,17 @@ export default function AdminDashboard() {
     return () => {
       mounted = false;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permLoading, liveVersion]);
 
   useEffect(() => {
+    if (permLoading) return undefined;
     let mounted = true;
+    if (!can('coupons.view')) {
+      setCouponError(NO_ACCESS);
+      setCouponsLoading(false);
+      return undefined;
+    }
 
     getAdminCoupons()
       .then((rows) => {
@@ -305,12 +336,16 @@ export default function AdminDashboard() {
     return () => {
       mounted = false;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permLoading, liveVersion]);
 
   useEffect(() => {
+    if (permLoading) return undefined;
     let mounted = true;
+    const alertsAllowed = can('inventory.view');
+    if (!alertsAllowed) setInventoryError(NO_ACCESS);
 
-    Promise.all([getAdminDashboardMetrics(), getAdminInventoryAlerts()])
+    Promise.all([getAdminDashboardMetrics(), alertsAllowed ? getAdminInventoryAlerts() : Promise.resolve([])])
       .then(([metrics, alerts]) => {
         if (!mounted) return;
         setDashboardMetrics(metrics);
@@ -319,7 +354,7 @@ export default function AdminDashboard() {
       .catch(() => {
         if (!mounted) return;
         setDashboardError('Unable to load live analytics.');
-        setInventoryError('Unable to load inventory alerts.');
+        if (alertsAllowed) setInventoryError('Unable to load inventory alerts.');
         setDashboardMetrics(null);
         setInventoryAlerts([]);
       })
@@ -332,7 +367,8 @@ export default function AdminDashboard() {
     return () => {
       mounted = false;
     };
-  }, []);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permLoading, liveVersion]);
 
   const kpis = [
     {
@@ -445,83 +481,6 @@ export default function AdminDashboard() {
       setProductsError(error?.response?.data?.message || 'Unable to update product fields.');
     } finally {
       setProductSavingId('');
-    }
-  }
-
-  function resetCouponForm() {
-    setCouponForm(INITIAL_COUPON_FORM);
-    setEditingCouponId('');
-  }
-
-  function populateCouponForm(coupon) {
-    const expiry = new Date(coupon.expiryDate);
-    const isoDate = Number.isNaN(expiry.getTime()) ? '' : expiry.toISOString().slice(0, 10);
-
-    setCouponForm({
-      code: coupon.code || '',
-      discountType: coupon.discountType || 'percentage',
-      value: String(coupon.value ?? ''),
-      minOrderValue: String(coupon.minOrderValue ?? ''),
-      usageLimit: String(coupon.usageLimit ?? ''),
-      expiryDate: isoDate
-    });
-    setEditingCouponId(coupon._id);
-    setCouponError('');
-  }
-
-  function onCouponFieldChange(field, value) {
-    setCouponForm((current) => ({
-      ...current,
-      [field]: value
-    }));
-  }
-
-  async function refreshCoupons() {
-    const rows = await getAdminCoupons();
-    setCoupons(Array.isArray(rows) ? rows : []);
-  }
-
-  async function handleCouponSubmit(event) {
-    event.preventDefault();
-    setCouponsSaving(true);
-    setCouponError('');
-
-    try {
-      const payload = {
-        code: couponForm.code.trim().toUpperCase(),
-        discountType: couponForm.discountType,
-        value: Number(couponForm.value),
-        minOrderValue: Number(couponForm.minOrderValue),
-        usageLimit: Number(couponForm.usageLimit),
-        expiryDate: couponForm.expiryDate
-      };
-
-      if (editingCouponId) {
-        await updateCoupon(editingCouponId, payload);
-      } else {
-        await createCoupon(payload);
-      }
-
-      await refreshCoupons();
-      resetCouponForm();
-    } catch (error) {
-      setCouponError(error?.response?.data?.message || 'Unable to save coupon.');
-    } finally {
-      setCouponsSaving(false);
-    }
-  }
-
-  async function handleCouponDelete(couponId) {
-    setCouponError('');
-    try {
-      await deleteCoupon(couponId);
-      await refreshCoupons();
-
-      if (editingCouponId === couponId) {
-        resetCouponForm();
-      }
-    } catch (error) {
-      setCouponError(error?.response?.data?.message || 'Unable to delete coupon.');
     }
   }
 
@@ -643,7 +602,8 @@ export default function AdminDashboard() {
             <button
               type="button"
               onClick={() => handleExportSalesReport('csv')}
-              disabled={Boolean(reportExporting)}
+              disabled={Boolean(reportExporting) || !can('reports.export')}
+              title={can('reports.export') ? undefined : 'Needs the "Export sales reports" permission'}
               className="rounded-xl border border-brand-200 bg-white px-4 py-2 text-xs font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-70"
             >
               {reportExporting === 'csv' ? 'Exporting CSV...' : 'Export CSV'}
@@ -651,7 +611,8 @@ export default function AdminDashboard() {
             <button
               type="button"
               onClick={() => handleExportSalesReport('excel')}
-              disabled={Boolean(reportExporting)}
+              disabled={Boolean(reportExporting) || !can('reports.export')}
+              title={can('reports.export') ? undefined : 'Needs the "Export sales reports" permission'}
               className="rounded-xl border border-brand-200 bg-white px-4 py-2 text-xs font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-70"
             >
               {reportExporting === 'excel' ? 'Exporting Excel...' : 'Export Excel'}
@@ -727,7 +688,7 @@ export default function AdminDashboard() {
                             <td className="py-3">
                               <button
                                 onClick={() => setEditingOrder(orderId)}
-                                disabled={isSaving}
+                                disabled={isSaving || !can('orders.update_status')}
                                 className="rounded-lg border border-brand-200 px-2.5 py-1 text-[11px] font-semibold text-brand-700 transition hover:bg-brand-50 active:scale-95 disabled:opacity-70"
                               >
                                 {isSaving ? 'Saving...' : 'Update'}
@@ -744,9 +705,30 @@ export default function AdminDashboard() {
         </SectionCard>
 
         <SectionCard title="Status Updates">
-          <p className="rounded-2xl border border-brand-100 bg-brand-50/50 p-3 text-sm text-stone-500">
-            Real-time activity feed coming soon. Visit the Orders and Products pages for live updates.
-          </p>
+          {ordersLoading ? (
+            <div className="h-32 animate-pulse rounded-2xl bg-brand-50" />
+          ) : statusEvents.length === 0 ? (
+            <p className="rounded-2xl border border-brand-100 bg-brand-50/50 p-3 text-sm text-stone-500">
+              No order activity yet.
+            </p>
+          ) : (
+            <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
+              {statusEvents.map((e) => (
+                <li key={e.key} className="flex items-start justify-between gap-3 rounded-2xl border border-brand-100 bg-brand-50/40 p-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-brand-900">{e.customer}</p>
+                    <p className="font-mono text-xs text-stone-500">#{e.orderId}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <Badge label={e.status} />
+                    <p className="mt-1 text-[11px] text-stone-400">
+                      {e.time ? new Date(e.time).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </SectionCard>
       </div>
 
@@ -854,7 +836,8 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           onClick={() => startProductEdit(p)}
-                          className="rounded-lg border border-brand-200 px-2.5 py-1 text-[11px] font-semibold text-brand-700 transition hover:bg-brand-50"
+                          disabled={!can('products.edit', 'inventory.update')}
+                          className="rounded-lg border border-brand-200 px-2.5 py-1 text-[11px] font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-40"
                         >
                           Manage Price
                         </button>
@@ -869,7 +852,7 @@ export default function AdminDashboard() {
         </SectionCard>
 
         <SectionCard title="Inventory Alerts">
-          <div className="space-y-3">
+          <div className="max-h-[28rem] space-y-3 overflow-y-auto pr-1">
             {inventoryLoading ? (
               Array.from({ length: 3 }).map((_, index) => (
                 <div key={`inventory-loading-${index}`} className="h-20 animate-pulse rounded-2xl bg-brand-50" />
@@ -899,194 +882,101 @@ export default function AdminDashboard() {
         </SectionCard>
       </div>
 
-      {/* ── Coupon Management ── */}
-      <SectionCard title="Coupon Management">
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[0.9fr_1.1fr]">
-          <form onSubmit={handleCouponSubmit} className="space-y-3 rounded-2xl border border-brand-100 bg-brand-50/50 p-4">
-            <h3 className="text-sm font-semibold uppercase tracking-[0.1em] text-brand-700">
-              {editingCouponId ? 'Edit Coupon' : 'Create Coupon'}
-            </h3>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-brand-700">Code</span>
-                <input
-                  value={couponForm.code}
-                  onChange={(event) => onCouponFieldChange('code', event.target.value)}
-                  className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm text-brand-900 outline-none focus:border-brand-400"
-                  placeholder="NUTRI20"
-                  required
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-brand-700">Type</span>
-                <select
-                  value={couponForm.discountType}
-                  onChange={(event) => onCouponFieldChange('discountType', event.target.value)}
-                  className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm text-brand-900 outline-none focus:border-brand-400"
-                >
-                  <option value="percentage">Percentage</option>
-                  <option value="fixed">Fixed</option>
-                </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-brand-700">Value</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={couponForm.value}
-                  onChange={(event) => onCouponFieldChange('value', event.target.value)}
-                  className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm text-brand-900 outline-none focus:border-brand-400"
-                  required
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-brand-700">Min Order Value</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={couponForm.minOrderValue}
-                  onChange={(event) => onCouponFieldChange('minOrderValue', event.target.value)}
-                  className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm text-brand-900 outline-none focus:border-brand-400"
-                  required
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-brand-700">Usage Limit</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={couponForm.usageLimit}
-                  onChange={(event) => onCouponFieldChange('usageLimit', event.target.value)}
-                  className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm text-brand-900 outline-none focus:border-brand-400"
-                  required
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs font-semibold text-brand-700">Expiry</span>
-                <input
-                  type="date"
-                  value={couponForm.expiryDate}
-                  onChange={(event) => onCouponFieldChange('expiryDate', event.target.value)}
-                  className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm text-brand-900 outline-none focus:border-brand-400"
-                  required
-                />
-              </label>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="submit"
-                disabled={couponsSaving}
-                className="rounded-xl bg-brand-800 px-4 py-2 text-xs font-semibold text-white transition hover:bg-brand-900 disabled:opacity-70"
-              >
-                {couponsSaving ? 'Saving...' : editingCouponId ? 'Update Coupon' : 'Create Coupon'}
-              </button>
-
-              {editingCouponId ? (
-                <button
-                  type="button"
-                  onClick={resetCouponForm}
-                  className="rounded-xl border border-brand-200 bg-white px-4 py-2 text-xs font-semibold text-brand-700 transition hover:bg-brand-50"
-                >
-                  Cancel Edit
-                </button>
-              ) : null}
-            </div>
-
-            {couponError ? <p className="text-sm text-rose-700">{couponError}</p> : null}
-          </form>
-
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-brand-100 text-[11px] font-semibold uppercase tracking-wider text-brand-600">
-                  <th className="pb-3 pr-3">Code</th>
-                  <th className="pb-3 pr-3">Type</th>
-                  <th className="pb-3 pr-3">Value</th>
-                  <th className="pb-3 pr-3">Expiry</th>
-                  <th className="pb-3 pr-3">Usage</th>
-                  <th className="pb-3 pr-3">Status</th>
-                  <th className="pb-3">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {couponsLoading ? (
-                  Array.from({ length: 4 }).map((_, index) => <SkeletonRow key={`coupon-loading-${index}`} cols={7} />)
-                ) : coupons.length === 0 ? (
-                  <tr>
-                    <td className="py-4 text-sm text-stone-500" colSpan={7}>
-                      No coupons found.
-                    </td>
-                  </tr>
-                ) : (
-                  coupons.map((coupon) => {
-                    const usedCount = Number(coupon.usedCount ?? coupon.usedBy?.length ?? 0);
-                    const usageLimit = Number(coupon.usageLimit || 0);
-                    const remainingUses = Number(coupon.remainingUses ?? Math.max(0, usageLimit - usedCount));
-                    const isExpired = Boolean(coupon.isExpired) || new Date(coupon.expiryDate).getTime() <= Date.now();
-                    const isDepleted = Boolean(coupon.isDepleted) || remainingUses <= 0;
-
-                    let status = 'Active';
-                    if (isExpired) status = 'Expired';
-                    else if (isDepleted) status = 'Depleted';
-
-                    const valueLabel = coupon.discountType === 'percentage'
-                      ? `${coupon.value}%`
-                      : `₹${Number(coupon.value || 0).toLocaleString('en-IN')}`;
-
-                    return (
-                      <tr key={coupon._id} className="border-b border-brand-50 last:border-0">
-                        <td className="py-3 pr-3 font-semibold text-brand-900">{coupon.code}</td>
-                        <td className="py-3 pr-3 text-stone-600">{coupon.discountType}</td>
-                        <td className="py-3 pr-3 text-stone-700">{valueLabel}</td>
-                        <td className="py-3 pr-3 text-stone-700">
-                          {new Date(coupon.expiryDate).toLocaleDateString('en-IN')}
-                        </td>
-                        <td className="py-3 pr-3 text-stone-700">
-                          {usedCount}/{usageLimit}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <Badge label={status} />
-                        </td>
-                        <td className="py-3">
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => populateCouponForm(coupon)}
-                              className="rounded-lg border border-brand-200 px-2.5 py-1 text-[11px] font-semibold text-brand-700 transition hover:bg-brand-50"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCouponDelete(coupon._id)}
-                              className="rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-50"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+      {/* ── Coupons overview (create/edit lives on the Coupons page) ── */}
+      <SectionCard title="Coupons">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-stone-500">
+            Festival offers (everyone, until expiry) and limited offers (first N customers). Create and edit them on the Coupons page.
+          </p>
+          <Link
+            to="/admin/coupons"
+            className="inline-flex rounded-full bg-brand-800 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-900"
+          >
+            + New / manage coupons
+          </Link>
         </div>
+        {couponError ? <p className="mb-3 text-sm text-rose-700">{couponError}</p> : null}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead>
+              <tr className="border-b border-brand-100 text-[11px] font-semibold uppercase tracking-wider text-brand-600">
+                <th className="pb-3 pr-3">Code</th>
+                <th className="pb-3 pr-3">Offer</th>
+                <th className="pb-3 pr-3">Type</th>
+                <th className="pb-3 pr-3">Usage</th>
+                <th className="pb-3 pr-3">Expiry</th>
+                <th className="pb-3">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {couponsLoading ? (
+                Array.from({ length: 4 }).map((_, index) => <SkeletonRow key={`coupon-loading-${index}`} cols={6} />)
+              ) : coupons.length === 0 ? (
+                <tr>
+                  <td className="py-4 text-sm text-stone-500" colSpan={6}>No coupons yet.</td>
+                </tr>
+              ) : (
+                coupons.slice(0, 6).map((coupon) => {
+                  const usedCount = Number(coupon.usedCount ?? coupon.usedBy?.length ?? 0);
+                  const total = coupon.usageLimit ? Number(coupon.usageLimit) : null;
+                  const perUser = Number(coupon.perUserLimit || 1);
+                  const isExpired = Boolean(coupon.isExpired) || new Date(coupon.expiryDate).getTime() <= Date.now();
+                  const isDepleted = total !== null && (Boolean(coupon.isDepleted) || usedCount >= total);
+                  const status = isExpired ? 'Expired' : isDepleted ? 'Depleted' : 'Active';
+                  const valueLabel = coupon.discountType === 'percentage'
+                    ? `${coupon.value}% off`
+                    : `₹${Number(coupon.value || 0).toLocaleString('en-IN')} off`;
+                  return (
+                    <tr key={coupon._id} className="border-b border-brand-50 last:border-0">
+                      <td className="py-3 pr-3 font-semibold text-brand-900">{coupon.code}</td>
+                      <td className="py-3 pr-3 text-stone-700">{valueLabel}</td>
+                      <td className="py-3 pr-3 text-stone-600">
+                        {total === null ? 'Festival' : `First ${total}`}
+                        <span className="block text-[11px] text-stone-400">{perUser}× per customer</span>
+                      </td>
+                      <td className="py-3 pr-3 text-stone-700">
+                        {total === null ? `${usedCount} used` : `${usedCount}/${total} used`}
+                      </td>
+                      <td className="py-3 pr-3 text-stone-700">{new Date(coupon.expiryDate).toLocaleDateString('en-IN')}</td>
+                      <td className="py-3"><Badge label={status} /></td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+        {coupons.length > 6 ? (
+          <div className="mt-4 text-center">
+            <Link to="/admin/coupons" className="text-sm font-semibold text-brand-700 hover:underline">
+              View all {coupons.length} coupons →
+            </Link>
+          </div>
+        ) : null}
       </SectionCard>
 
       {/* ── Users Table ── */}
       <SectionCard title="Customer Accounts">
+        {(() => {
+          const q = userSearch.trim().toLowerCase();
+          const matches = q
+            ? users.filter((u) => (u.name || '').toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q))
+            : users;
+          const shown = matches.slice(0, DASHBOARD_CUSTOMER_LIMIT);
+          return (
+            <>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <input
+            type="search"
+            value={userSearch}
+            onChange={(e) => setUserSearch(e.target.value)}
+            placeholder="Search by name or email…"
+            className="h-10 w-full max-w-xs rounded-xl border border-brand-200 bg-white px-3 text-sm text-brand-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100"
+          />
+          <p className="text-xs text-stone-500">
+            Showing {shown.length} of {matches.length}
+          </p>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead>
@@ -1101,13 +991,15 @@ export default function AdminDashboard() {
             <tbody>
               {usersLoading
                 ? Array.from({ length: 5 }).map((_, index) => <SkeletonRow key={`user-loading-${index}`} cols={5} />)
-                : users.length === 0
+                : shown.length === 0
                   ? (
                     <tr>
-                      <td className="py-4 text-sm text-stone-500" colSpan={5}>No customers yet.</td>
+                      <td className="py-4 text-sm text-stone-500" colSpan={5}>
+                        {q ? 'No customers match your search.' : 'No customers yet.'}
+                      </td>
                     </tr>
                   )
-                  : users.map(u => (
+                  : shown.map(u => (
                     <tr key={u._id || u.email} className="border-b border-brand-50 last:border-0">
                       <td className="py-3 pr-4">
                         <div className="flex items-center gap-2.5">
@@ -1133,6 +1025,19 @@ export default function AdminDashboard() {
           </table>
           {!usersLoading && usersError ? <p className="mt-3 text-sm text-rose-700">{usersError}</p> : null}
         </div>
+        {matches.length > DASHBOARD_CUSTOMER_LIMIT ? (
+          <div className="mt-4 text-center">
+            <Link
+              to={q ? `/admin/customers?q=${encodeURIComponent(userSearch.trim())}` : '/admin/customers'}
+              className="inline-flex rounded-full border border-brand-200 bg-white px-5 py-2 text-sm font-semibold text-brand-800 hover:bg-brand-50"
+            >
+              View all {matches.length} customers →
+            </Link>
+          </div>
+        ) : null}
+            </>
+          );
+        })()}
       </SectionCard>
     </motion.div>
   );

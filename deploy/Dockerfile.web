@@ -1,0 +1,26 @@
+# Web image: builds the React client, then serves it with Caddy (automatic HTTPS) and proxies /api to the API.
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY client/package.json client/package.json
+COPY server/package.json server/package.json
+RUN npm ci -w client --include-workspace-root=false
+COPY client client
+# Same-origin API: the browser calls https://your-domain/api/v1 and Caddy forwards it to the API container.
+ARG VITE_API_URL=/api/v1
+ARG VITE_RAZORPAY_KEY_ID=
+ARG VITE_FIREBASE_API_KEY=
+ARG VITE_FIREBASE_AUTH_DOMAIN=
+ARG VITE_FIREBASE_PROJECT_ID=
+ARG VITE_FIREBASE_STORAGE_BUCKET=
+ARG VITE_FIREBASE_APP_ID=
+ARG VITE_FIREBASE_MESSAGING_SENDER_ID=
+ENV VITE_API_URL=$VITE_API_URL VITE_RAZORPAY_KEY_ID=$VITE_RAZORPAY_KEY_ID \
+    VITE_FIREBASE_API_KEY=$VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN=$VITE_FIREBASE_AUTH_DOMAIN \
+    VITE_FIREBASE_PROJECT_ID=$VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET=$VITE_FIREBASE_STORAGE_BUCKET \
+    VITE_FIREBASE_APP_ID=$VITE_FIREBASE_APP_ID VITE_FIREBASE_MESSAGING_SENDER_ID=$VITE_FIREBASE_MESSAGING_SENDER_ID
+RUN npm run build -w client
+
+FROM caddy:2-alpine
+COPY --from=build /app/client/dist /srv
+COPY deploy/Caddyfile /etc/caddy/Caddyfile

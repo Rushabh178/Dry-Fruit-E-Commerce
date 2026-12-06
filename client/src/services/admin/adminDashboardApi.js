@@ -81,8 +81,17 @@ export async function updateAdminOrderStatus(orderId, orderStatus) {
 }
 
 export async function listAdminUsers() {
-  const response = await adminDashboardClient.get('/users', {
+  const response = await adminDashboardClient.get('/admin/customers', {
     headers: getAdminAuthHeaders()
   });
   return response.data?.data || [];
+}
+
+export async function setCustomerActive(userId, isActive) {
+  const response = await adminDashboardClient.patch(
+    `/admin/customers/${userId}/status`,
+    { isActive },
+    { headers: getAdminAuthHeaders() }
+  );
+  return response.data?.data || null;
 }

@@ -23,7 +23,10 @@ function sanitizeUpdatePayload(payload) {
     'rating',
     'reviewsCount',
     'featured',
-    'variants'
+    'variants',
+    'benefits',
+    'storageInstructions',
+    'deliveryInfo'
   ];
 
   return Object.fromEntries(Object.entries(payload).filter(([key]) => allowedFields.includes(key)));
@@ -84,6 +87,22 @@ function parseVariants(raw) {
   }));
 }
 
+/** Accepts a JSON array or newline-separated text; returns trimmed, non-empty lines. */
+function parseLines(raw) {
+  if (raw === undefined) return undefined;
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      list = Array.isArray(parsed) ? parsed : raw.split('\n');
+    } catch {
+      list = raw.split('\n');
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.map((line) => String(line || '').trim()).filter(Boolean).slice(0, 12);
+}
+
 function normalizeProductPayload(payload, { partial = false } = {}) {
   const normalized = {
     name: payload.name?.trim(),
@@ -97,7 +116,10 @@ function normalizeProductPayload(payload, { partial = false } = {}) {
     featured: parseBooleanField(payload.featured, 'featured'),
     image: payload.image?.trim(),
     imagePublicId: payload.imagePublicId?.trim(),
-    variants: parseVariants(payload.variants)
+    variants: parseVariants(payload.variants),
+    benefits: parseLines(payload.benefits),
+    storageInstructions: parseLines(payload.storageInstructions),
+    deliveryInfo: parseLines(payload.deliveryInfo)
   };
 
   if (partial) {
@@ -131,7 +153,8 @@ const productsService = {
     if (file) {
       const uploaded = await uploadImageBuffer({
         buffer: file.buffer,
-        originalName: file.originalname
+        originalName: file.originalname,
+        mimetype: file.mimetype
       });
 
       normalizedPayload.image = uploaded.secureUrl;
@@ -159,7 +182,8 @@ const productsService = {
     if (file) {
       const uploaded = await uploadImageBuffer({
         buffer: file.buffer,
-        originalName: file.originalname
+        originalName: file.originalname,
+        mimetype: file.mimetype
       });
 
       update.image = uploaded.secureUrl;
@@ -231,9 +255,7 @@ const productsService = {
       rating: Number(product.rating || 0),
       reviewsCount: Number(product.reviewsCount || 0),
       reviews: (product.reviews || [])
-        .filter(
-          (review) => review.status !== 'hidden' && (review.status === 'approved' || review.featured)
-        )
+        .filter((review) => review.status !== 'hidden')
         .map((review) => ({
           id: String(review._id),
           userId: String(review.userId),
@@ -256,7 +278,7 @@ const productsService = {
     const results = [];
     for (const product of products) {
       for (const review of product.reviews || []) {
-        if (review.status !== 'hidden' && (review.status === 'approved' || review.featured)) {
+        if (review.status !== 'hidden') {
           results.push({
             id: String(review._id),
             userId: String(review.userId),
@@ -296,7 +318,7 @@ const productsService = {
           userName: review.userName,
           rating: review.rating,
           comment: review.comment,
-          status: review.status || 'pending',
+          status: review.status === 'hidden' ? 'hidden' : 'approved',
           featured: review.featured || false,
           createdAt: review.createdAt
         });
@@ -333,13 +355,13 @@ const productsService = {
 
     if (payload.featured !== undefined) {
       review.featured = payload.featured;
-      // Featuring a review automatically approves it
+      // Featuring a review makes sure it is visible
       if (payload.featured === true) {
         review.status = 'approved';
       }
     }
 
-    const approvedReviews = product.reviews.filter((r) => r.status === 'approved');
+    const approvedReviews = product.reviews.filter((r) => r.status !== 'hidden');
     const totalRatings = approvedReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0);
     product.reviewsCount = approvedReviews.length;
     product.rating =
@@ -389,7 +411,7 @@ const productsService = {
       });
     }
 
-    const approvedReviews = product.reviews.filter((review) => review.status === 'approved');
+    const approvedReviews = product.reviews.filter((review) => review.status !== 'hidden');
     const totalRatings = approvedReviews.reduce((sum, review) => sum + Number(review.rating || 0), 0);
     product.reviewsCount = approvedReviews.length;
     product.rating =

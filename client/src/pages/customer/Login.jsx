@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { signInWithGooglePopup } from '../../services/auth/firebaseAuth.js';
 
@@ -30,7 +30,11 @@ function validate(values) {
 
 function Login() {
 	const navigate = useNavigate();
+	const location = useLocation();
 	const { isAuthenticated, login, loginWithGoogle } = useAuth();
+	// Where to go after signing in (e.g. back to /checkout). Defaults to home.
+	const from = location.state?.from;
+	const redirectTo = from?.pathname ? `${from.pathname}${from.search || ''}${from.hash || ''}` : '/';
 	const [rememberMe, setRememberMe] = useState(true);
 	const [values, setValues] = useState(initialValues);
 	const [errors, setErrors] = useState({});
@@ -39,9 +43,9 @@ function Login() {
 
 	useEffect(() => {
 		if (isAuthenticated) {
-			navigate('/', { replace: true });
+			navigate(redirectTo, { replace: true });
 		}
-	}, [isAuthenticated, navigate]);
+	}, [isAuthenticated, navigate, redirectTo]);
 
 	const handleChange = (event) => {
 		const { name, value } = event.target;
@@ -75,7 +79,7 @@ function Login() {
 			}, { rememberMe });
 
 			toast.success('Signed in successfully.');
-			navigate('/', { replace: true });
+			navigate(redirectTo, { replace: true });
 		} catch (error) {
 			toast.error(error?.response?.data?.message || error?.message || 'Unable to sign in right now. Please try again.');
 		} finally {
@@ -90,7 +94,7 @@ function Login() {
 			const session = await loginWithGoogle(googleAuthPayload, { rememberMe });
 
 			toast.success(`Welcome ${session.user?.fullName || 'back'}!`);
-			navigate('/', { replace: true });
+			navigate(redirectTo, { replace: true });
 		} catch (error) {
 			if (error?.code === 'auth/popup-closed-by-user') {
 				toast('Google sign-in cancelled.', { icon: 'ℹ️' });
@@ -238,7 +242,7 @@ function Login() {
 
 					<p className="text-center text-sm text-stone-700">
 						New customer?{' '}
-						<Link to="/register" className="font-semibold text-brand-700 hover:text-brand-800">
+						<Link to="/register" state={location.state} className="font-semibold text-brand-700 hover:text-brand-800">
 							Create account
 						</Link>
 					</p>

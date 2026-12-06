@@ -201,26 +201,25 @@ function MainLayout() {
       </motion.button>
 
       <nav
-        className="fixed bottom-4 left-1/2 z-20 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 rounded-[22px] border border-white/70 bg-white/92 p-2 shadow-premium sm:hidden"
+        className="fixed bottom-4 left-1/2 z-20 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 rounded-[22px] border border-brand-200 bg-white p-2 shadow-[0_8px_30px_rgba(60,35,10,0.22)] sm:hidden"
         aria-label="Mobile"
       >
-        <div className="grid grid-cols-5 gap-2">
+        <div className="grid grid-cols-4 gap-1.5">
           <NavLink to="/" className={mobileLinkClass}>
             Home
           </NavLink>
           <NavLink to="/products" className={mobileLinkClass}>
             Shop
           </NavLink>
-          <NavLink to="/cart" className={mobileLinkClass}>
-            Cart
-          </NavLink>
           <NavLink to="/wishlist" className={mobileLinkClass}>
-            Wish
-            {wishlistCount > 0 ? (
-              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
-                {wishlistCount}
-              </span>
-            ) : null}
+            <span className="relative">
+              Wishlist
+              {wishlistCount > 0 ? (
+                <span className="absolute -right-4 -top-2.5 inline-flex min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-4 text-white">
+                  {wishlistCount}
+                </span>
+              ) : null}
+            </span>
           </NavLink>
           <NavLink to={isAuthenticated ? '/account' : '/login'} className={mobileLinkClass}>
             {isAuthenticated ? 'Account' : 'Login'}

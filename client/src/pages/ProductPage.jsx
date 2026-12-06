@@ -7,6 +7,7 @@ import { fadeUp, staggerContainer } from '../components/motion/animations.js';
 import { useCart } from '../contexts/CartContext.jsx';
 import { useWishlist } from '../contexts/WishlistContext.jsx';
 import { getProduct } from '../services/products/productsApi.js';
+import { getHomepageSettings } from '../services/site/siteApi.js';
 import { getProductReviews, submitProductReview } from '../services/orders/ordersApi.js';
 
 const DEFAULT_BENEFITS = [
@@ -68,10 +69,17 @@ function ProductPage() {
   const productId = (id || productSlug || '').trim();
   const navigate = useNavigate();
 
-  const { addToCart } = useCart();
+  const { addToCart, setBuyNowItem } = useCart();
   const { addToWishlist, removeFromWishlist, isWishlisted, buildWishlistId } = useWishlist();
 
   const [product, setProduct] = useState(null);
+  const [siteDefaults, setSiteDefaults] = useState(null);
+
+  useEffect(() => {
+    getHomepageSettings()
+      .then((site) => setSiteDefaults(site?.productDefaults || null))
+      .catch(() => {});
+  }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -81,6 +89,7 @@ function ProductPage() {
 
   const [reviews, setReviews] = useState([]);
   const [comment, setComment] = useState('');
+  const [rating, setRating] = useState(0);
 
   useEffect(() => {
     let mounted = true;
@@ -193,8 +202,12 @@ function ProductPage() {
       toast.error('This item is out of stock.');
       return;
     }
-    handleAddToCart();
-    navigate('/checkout');
+    // Buy Now checks out ONLY this item — the cart is left untouched.
+    const buyNowItem = selectedVariant
+      ? { ...product, price: selectedVariant.price, selectedVariant }
+      : product;
+    setBuyNowItem(buyNowItem, quantity);
+    navigate('/checkout?mode=buy-now');
   };
 
   const handleToggleWishlist = () => {
@@ -212,15 +225,20 @@ function ProductPage() {
 
   const submitReview = async (event) => {
     event.preventDefault();
+    if (!rating) {
+      toast.error('Please choose a star rating first.');
+      return;
+    }
     if (!comment.trim()) {
       toast.error('Please add a review comment first.');
       return;
     }
 
     try {
-      const review = await submitProductReview(productId, { rating: 5, comment });
+      const review = await submitProductReview(productId, { rating, comment });
       setReviews((current) => [review, ...current]);
       setComment('');
+      setRating(0);
       toast.success('Review submitted');
     } catch {
       toast.error('Unable to submit review right now.');
@@ -389,7 +407,7 @@ function ProductPage() {
         <motion.article variants={fadeUp} className="rounded-[22px] border border-white/80 bg-white/90 p-4 shadow-premium">
           <h3 className="text-lg font-semibold text-brand-900">Benefits</h3>
           <ul className="mt-2 space-y-2 text-sm text-stone-700">
-            {resolveBenefits(product).map((item) => (
+            {(product.benefits?.length ? product.benefits : resolveBenefits(product)).map((item) => (
               <li key={item} className="flex gap-2"><span className="text-brand-700">•</span><span>{item}</span></li>
             ))}
           </ul>
@@ -398,7 +416,12 @@ function ProductPage() {
         <motion.article variants={fadeUp} className="rounded-[22px] border border-white/80 bg-white/90 p-4 shadow-premium">
           <h3 className="text-lg font-semibold text-brand-900">Storage Instructions</h3>
           <ul className="mt-2 space-y-2 text-sm text-stone-700">
-            {STORAGE_INSTRUCTIONS.map((item) => (
+            {(product.storageInstructions?.length
+              ? product.storageInstructions
+              : siteDefaults?.storageInstructions?.length
+                ? siteDefaults.storageInstructions
+                : STORAGE_INSTRUCTIONS
+            ).map((item) => (
               <li key={item} className="flex gap-2"><span className="text-brand-700">•</span><span>{item}</span></li>
             ))}
           </ul>
@@ -407,7 +430,12 @@ function ProductPage() {
         <motion.article variants={fadeUp} className="rounded-[22px] border border-white/80 bg-white/90 p-4 shadow-premium">
           <h3 className="text-lg font-semibold text-brand-900">Delivery Info</h3>
           <ul className="mt-2 space-y-2 text-sm text-stone-700">
-            {DELIVERY_INFO.map((item) => (
+            {(product.deliveryInfo?.length
+              ? product.deliveryInfo
+              : siteDefaults?.deliveryInfo?.length
+                ? siteDefaults.deliveryInfo
+                : DELIVERY_INFO
+            ).map((item) => (
               <li key={item} className="flex gap-2"><span className="text-brand-700">•</span><span>{item}</span></li>
             ))}
           </ul>
@@ -417,6 +445,22 @@ function ProductPage() {
       <motion.article variants={fadeUp} className="rounded-[24px] border border-white/80 bg-white/90 p-4 shadow-premium">
         <h3 className="text-xl font-semibold text-brand-900">Customer Reviews</h3>
         <form className="mt-3 space-y-3" onSubmit={submitReview}>
+          <div role="radiogroup" aria-label="Your rating" className="flex items-center gap-1">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="radio"
+                aria-checked={rating === n}
+                aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                onClick={() => setRating(n)}
+                className={`text-3xl leading-none transition active:scale-90 ${n <= rating ? 'text-amber-500' : 'text-stone-300'}`}
+              >
+                ★
+              </button>
+            ))}
+            <span className="ml-2 text-xs text-stone-500">{rating ? `${rating}/5` : 'Tap to rate'}</span>
+          </div>
           <textarea
             value={comment}
             onChange={(event) => setComment(event.target.value)}
@@ -440,7 +484,9 @@ function ProductPage() {
               className="rounded-2xl border border-brand-100 bg-brand-50/70 p-3"
             >
               <p className="text-sm font-semibold text-brand-900">{review.author || 'Customer'}</p>
-              <p className="text-xs text-brand-700">Rating: {review.rating || 5}/5</p>
+              <p className="text-sm leading-none text-amber-500" aria-label={`Rating ${review.rating || 0} out of 5`}>
+                {'★'.repeat(review.rating || 0)}<span className="text-stone-300">{'★'.repeat(5 - (review.rating || 0))}</span>
+              </p>
               <p className="mt-1 text-sm text-stone-700">{review.comment}</p>
             </div>
           ))}

@@ -9,6 +9,11 @@ export const getHomepage = asyncHandler(async (_req, res) => {
   return res.status(200).json(createApiResponse({ message: 'Homepage settings fetched.', data }));
 });
 
+export const updateProductDefaults = asyncHandler(async (req, res) => {
+  const data = await siteService.updateProductDefaults(req.body || {});
+  return res.status(200).json(createApiResponse({ message: 'Product page defaults updated.', data }));
+});
+
 // ─── Admin: Hero ───────────────────────────────────────────────────────────
 
 export const updateHero = asyncHandler(async (req, res) => {

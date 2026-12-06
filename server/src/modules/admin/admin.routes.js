@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { adminOnly, protect, superAdminOnly } from '../../middlewares/auth.middleware.js';
+import { protect, requirePermission, staffOnly } from '../../middlewares/auth.middleware.js';
 import { createCoupon, deleteCoupon, listCoupons, updateCoupon } from '../coupons/coupons.controller.js';
 import { couponsValidation } from '../coupons/coupons.validation.js';
 import {
@@ -11,32 +11,45 @@ import {
 	getInventoryAlerts,
 	getPaymentReconciliation,
 	listUsers,
+	listCustomers,
+	updateUser,
+	setCustomerActive,
 	processRefund,
 	removeAdminUser,
 	setUserActive,
-	forceResetAdminPassword
+	forceResetAdminPassword,
+	listDeliveryAgents
 } from './admin.controller.js';
+
+import { guardStaffCreate, guardUserList, guardUserTarget } from './admin.guards.js';
 
 const adminRoutes = Router();
 
-adminRoutes.use(protect, adminOnly);
+// Everyone with console access can READ. Inventory managers are read-only here
+// (website content, coupons, payments); write routes below require admin.
+adminRoutes.use(protect, staffOnly);
 adminRoutes.get('/status', getAdminStatus);
-adminRoutes.get('/dashboard', getDashboardMetrics);
-adminRoutes.get('/inventory-alerts', getInventoryAlerts);
-adminRoutes.get('/payments/reconciliation', getPaymentReconciliation);
-adminRoutes.get('/reports/sales/export', exportSalesReport);
-adminRoutes.get('/coupons', listCoupons);
-adminRoutes.post('/coupons', couponsValidation.create, createCoupon);
-adminRoutes.put('/coupons/:couponId', couponsValidation.update, updateCoupon);
-adminRoutes.delete('/coupons/:couponId', deleteCoupon);
-adminRoutes.patch('/payments/:paymentId/refund', processRefund);
+adminRoutes.get('/delivery-agents', requirePermission('orders.assign'), listDeliveryAgents);
+adminRoutes.get('/dashboard', requirePermission('dashboard.view'), getDashboardMetrics);
+adminRoutes.get('/inventory-alerts', requirePermission('inventory.view'), getInventoryAlerts);
+adminRoutes.get('/payments/reconciliation', requirePermission('payments.view'), getPaymentReconciliation);
+adminRoutes.get('/reports/sales/export', requirePermission('reports.export'), exportSalesReport);
+// Customers (role "user" only) — delegable through groups.
+adminRoutes.get('/customers', requirePermission('customers.view'), listCustomers);
+adminRoutes.patch('/customers/:userId/status', requirePermission('customers.manage'), setCustomerActive);
+adminRoutes.get('/coupons', requirePermission('coupons.view'), listCoupons);
+adminRoutes.post('/coupons', requirePermission('coupons.create'), couponsValidation.create, createCoupon);
+adminRoutes.put('/coupons/:couponId', requirePermission('coupons.edit'), couponsValidation.update, updateCoupon);
+adminRoutes.delete('/coupons/:couponId', requirePermission('coupons.delete'), deleteCoupon);
+adminRoutes.patch('/payments/:paymentId/refund', requirePermission('payments.refund'), processRefund);
 
-// Superadmin-only
-adminRoutes.post('/users/admin', superAdminOnly, createAdminUser);
-adminRoutes.delete('/users/admin/:userId', superAdminOnly, removeAdminUser);
-adminRoutes.patch('/users/:userId/password', superAdminOnly, forceResetAdminPassword);
-adminRoutes.get('/users', superAdminOnly, listUsers);
-adminRoutes.delete('/users/customer/:userId', superAdminOnly, deleteCustomer);
-adminRoutes.patch('/users/:userId/status', superAdminOnly, setUserActive);
+// Users & staff — delegable through groups (users.* / staff.*); extra safety rules live in admin.guards.js.
+adminRoutes.get('/users', guardUserList, listUsers);
+adminRoutes.post('/users/admin', guardStaffCreate, createAdminUser);
+adminRoutes.delete('/users/admin/:userId', guardUserTarget(), removeAdminUser);
+adminRoutes.patch('/users/:userId/password', guardUserTarget({ allowSelf: true }), forceResetAdminPassword);
+adminRoutes.patch('/users/:userId', guardUserTarget({ allowSelf: true }), updateUser);
+adminRoutes.delete('/users/customer/:userId', guardUserTarget(), deleteCustomer);
+adminRoutes.patch('/users/:userId/status', guardUserTarget(), setUserActive);
 
 export default adminRoutes;

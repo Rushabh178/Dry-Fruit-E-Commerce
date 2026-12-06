@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { realtimePlugin } from '../../utils/realtime.js';
 
 export const ORDER_STATUSES = [
   'Placed',
@@ -56,6 +57,36 @@ const orderSchema = new mongoose.Schema(
     paymentPending: { type: Boolean, default: false },
     stockReservedUntil: { type: Date, default: null },
     orderStatus: { type: String, enum: ORDER_STATUSES, default: 'Placed', required: true },
+    // Delivery assignment (set by inventory manager / admin)
+    assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    assignedAt: { type: Date, default: null },
+    // "Send to all delivery staff": first to accept gets it; unclaimed after expiry → escalated to admin/inventory.
+    dispatch: {
+      type: new mongoose.Schema(
+        {
+          status: { type: String, enum: ['none', 'open', 'accepted', 'escalated'], default: 'none' },
+          openedAt: { type: Date, default: null },
+          expiresAt: { type: Date, default: null }
+        },
+        { _id: false }
+      ),
+      default: () => ({ status: 'none' })
+    },
+    // One-time code the customer tells the delivery person. Never returned by default.
+    deliveryOtp: { type: String, default: '', select: false },
+    deliveryOtpAttempts: { type: Number, default: 0, select: false },
+    deliveryProof: {
+      type: new mongoose.Schema(
+        {
+          photoUrl: { type: String, default: '' },
+          deliveredAt: { type: Date, default: null },
+          deliveredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
+        },
+        { _id: false }
+      ),
+      default: () => ({})
+    },
     trackingHistory: { type: [trackingEventSchema], default: [] }
   },
   { timestamps: true }
@@ -81,6 +112,11 @@ orderSchema.index({ paymentPending: 1, stockReservedUntil: 1 });
 
 // Index for admin order listing sorted by date
 orderSchema.index({ createdAt: -1 });
+
+// Index for delivery agent task lists
+orderSchema.index({ assignedTo: 1, orderStatus: 1 });
+
+orderSchema.plugin(realtimePlugin('orders', (o) => ({ id: o._id, userId: o.userId, assignedTo: o.assignedTo })));
 
 const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);
 

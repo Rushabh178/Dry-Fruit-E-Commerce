@@ -21,6 +21,11 @@ export async function getHomepageSettings() {
   return response.data?.data || null;
 }
 
+export async function updateProductDefaults(payload) {
+  const response = await adminClient.patch('/site/product-defaults', payload);
+  return response.data?.data || null;
+}
+
 // ─── Admin: Hero ──────────────────────────────────────────────────────────
 
 export async function updateHeroSettings(formData) {

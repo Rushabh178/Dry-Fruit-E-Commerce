@@ -2,7 +2,7 @@ import SiteSettings from './site.model.js';
 import { deleteCloudinaryImage, uploadImageBuffer } from '../../utils/cloudinary.js';
 
 async function uploadSiteImage(file, folder) {
-  const result = await uploadImageBuffer({ buffer: file.buffer, originalName: file.originalname });
+  const result = await uploadImageBuffer({ buffer: file.buffer, originalName: file.originalname, mimetype: file.mimetype, folder });
   return { url: result.secureUrl, publicId: result.publicId };
 }
 
@@ -41,6 +41,22 @@ const siteService = {
   async getHomepage() {
     const doc = await getOrCreate();
     return doc.toJSON();
+  },
+
+  // ─── Product page defaults ────────────────────────────────────────────────
+
+  async updateProductDefaults(payload) {
+    const doc = await getOrCreate();
+    const clean = (value) =>
+      (Array.isArray(value) ? value : String(value || '').split('\n'))
+        .map((line) => String(line || '').trim())
+        .filter(Boolean)
+        .slice(0, 12);
+    if (payload.deliveryInfo !== undefined) doc.productDefaults.deliveryInfo = clean(payload.deliveryInfo);
+    if (payload.storageInstructions !== undefined) doc.productDefaults.storageInstructions = clean(payload.storageInstructions);
+    doc.markModified('productDefaults');
+    await doc.save();
+    return doc.toJSON().productDefaults;
   },
 
   // ─── Hero ─────────────────────────────────────────────────────────────────

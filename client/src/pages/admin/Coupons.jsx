@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
+import { useLiveVersion } from '../../components/live/Live.jsx';
 import {
   createCoupon,
   deleteCoupon,
@@ -12,6 +13,8 @@ const EMPTY_FORM = {
   discountType: 'percentage',
   value: '',
   minOrderValue: '0',
+  usageMode: 'per_user', // 'per_user' = festival offer, 'limited' = first N customers
+  perUserLimit: '1',
   usageLimit: '',
   expiryDate: ''
 };
@@ -32,10 +35,28 @@ function formatDate(dateStr) {
   });
 }
 
+function isDepleted(coupon) {
+  if (coupon.usageLimit === null || coupon.usageLimit === undefined) return false;
+  return (coupon.usedBy?.length ?? coupon.usedCount ?? 0) >= coupon.usageLimit;
+}
+
+const USAGE_MODES = [
+  {
+    value: 'per_user',
+    title: 'Festival / everyone',
+    text: 'Every customer can use it (set how many times each) until the expiry date.'
+  },
+  {
+    value: 'limited',
+    title: 'Limited — first N customers',
+    text: 'Stops as soon as the total number of uses is reached, even before expiry.'
+  }
+];
+
 function CouponStatusBadge({ coupon }) {
   const now = Date.now();
   const expired = new Date(coupon.expiryDate).getTime() <= now;
-  const depleted = (coupon.usedBy?.length ?? coupon.usedCount ?? 0) >= coupon.usageLimit;
+  const depleted = isDepleted(coupon);
 
   if (expired) {
     return (
@@ -74,7 +95,11 @@ function validate(form) {
   if (!form.value || Number(form.value) <= 0) errors.value = 'Must be greater than 0.';
   if (form.discountType === 'percentage' && Number(form.value) > 100)
     errors.value = 'Percentage cannot exceed 100.';
-  if (!form.usageLimit || Number(form.usageLimit) < 1) errors.usageLimit = 'Must be at least 1.';
+  if (!form.perUserLimit || Number(form.perUserLimit) < 1) errors.perUserLimit = 'Must be at least 1.';
+  if (form.usageMode === 'limited') {
+    if (!form.usageLimit || Number(form.usageLimit) < 1) errors.usageLimit = 'Enter how many uses are available.';
+    else if (Number(form.perUserLimit) > Number(form.usageLimit)) errors.perUserLimit = 'Cannot exceed the total uses.';
+  }
   if (!form.expiryDate) errors.expiryDate = 'Expiry date is required.';
   return errors;
 }
@@ -94,7 +119,6 @@ export default function AdminCouponsPage() {
   const isEditing = Boolean(editingId);
 
   function loadCoupons() {
-    setIsLoading(true);
     getAdminCoupons()
       .then((data) => setCoupons(Array.isArray(data) ? data : []))
       .catch(() => {
@@ -104,15 +128,16 @@ export default function AdminCouponsPage() {
       .finally(() => setIsLoading(false));
   }
 
+  const liveVersion = useLiveVersion();
   useEffect(() => {
     loadCoupons();
-  }, []);
+  }, [liveVersion]);
 
   const filtered = useMemo(() => {
     const now = Date.now();
     return coupons.filter((c) => {
       const expired = new Date(c.expiryDate).getTime() <= now;
-      const depleted = (c.usedBy?.length ?? c.usedCount ?? 0) >= c.usageLimit;
+      const depleted = isDepleted(c);
       const matchStatus =
         filterStatus === 'all' ||
         (filterStatus === 'active' && !expired && !depleted) ||
@@ -136,7 +161,9 @@ export default function AdminCouponsPage() {
       discountType: coupon.discountType,
       value: String(coupon.value),
       minOrderValue: String(coupon.minOrderValue ?? 0),
-      usageLimit: String(coupon.usageLimit),
+      usageMode: coupon.usageMode || 'limited',
+      perUserLimit: String(coupon.perUserLimit ?? 1),
+      usageLimit: coupon.usageLimit ? String(coupon.usageLimit) : '',
       expiryDate: toDateInputValue(coupon.expiryDate)
     });
     setFormErrors({});
@@ -171,7 +198,9 @@ export default function AdminCouponsPage() {
       discountType: form.discountType,
       value: Number(form.value),
       minOrderValue: Number(form.minOrderValue) || 0,
-      usageLimit: Number(form.usageLimit),
+      usageMode: form.usageMode,
+      perUserLimit: Number(form.perUserLimit) || 1,
+      usageLimit: form.usageMode === 'limited' ? Number(form.usageLimit) : null,
       expiryDate: new Date(form.expiryDate).toISOString()
     };
 
@@ -239,6 +268,7 @@ export default function AdminCouponsPage() {
           <button
             key={s}
             type="button"
+            data-ro-ok
             onClick={() => setFilterStatus(s)}
             className={`rounded-full px-4 py-1.5 text-xs font-semibold capitalize transition ${
               filterStatus === s
@@ -296,17 +326,27 @@ export default function AdminCouponsPage() {
                         {coupon.minOrderValue > 0 ? `₹${coupon.minOrderValue}` : '—'}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 w-24 overflow-hidden rounded-full bg-brand-100">
-                            <div
-                              className="h-full rounded-full bg-brand-600 transition-all"
-                              style={{ width: `${Math.min(100, (usedCount / coupon.usageLimit) * 100)}%` }}
-                            />
+                        {coupon.usageLimit ? (
+                          <div className="flex items-center gap-2">
+                            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-brand-100">
+                              <div
+                                className="h-full rounded-full bg-brand-600 transition-all"
+                                style={{ width: `${Math.min(100, (usedCount / coupon.usageLimit) * 100)}%` }}
+                              />
+                            </div>
+                            <span className="text-xs text-brand-600">
+                              {usedCount}/{coupon.usageLimit} used
+                            </span>
                           </div>
-                          <span className="text-xs text-brand-600">
-                            {usedCount}/{coupon.usageLimit}
-                          </span>
-                        </div>
+                        ) : (
+                          <span className="text-xs text-brand-600">{usedCount} used · no total cap</span>
+                        )}
+                        <p className="mt-0.5 text-[11px] text-stone-500">
+                          {coupon.perUserLimit || 1}× per customer
+                          {coupon.usageLimit
+                            ? ` · ${Math.max(0, coupon.usageLimit - usedCount)} left`
+                            : ' · until expiry'}
+                        </p>
                       </td>
                       <td className="px-4 py-3 text-brand-700">{formatDate(coupon.expiryDate)}</td>
                       <td className="px-4 py-3">
@@ -437,20 +477,64 @@ export default function AdminCouponsPage() {
                 </FormField>
               </div>
 
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">Usage type</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {USAGE_MODES.map((mode) => (
+                    <button
+                      key={mode.value}
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, usageMode: mode.value }))}
+                      className={`rounded-xl border p-3 text-left transition ${
+                        form.usageMode === mode.value
+                          ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-300'
+                          : 'border-brand-200 bg-white hover:bg-brand-50/50'
+                      }`}
+                    >
+                      <span className="block text-sm font-semibold text-brand-900">{mode.title}</span>
+                      <span className="mt-0.5 block text-xs text-stone-600">{mode.text}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
-                <FormField label="Usage Limit" error={formErrors.usageLimit}>
+                <FormField label="Uses per customer" error={formErrors.perUserLimit}>
                   <input
-                    name="usageLimit"
+                    name="perUserLimit"
                     type="number"
                     min="1"
                     step="1"
-                    value={form.usageLimit}
+                    value={form.perUserLimit}
                     onChange={handleChange}
-                    placeholder="e.g. 100"
+                    placeholder="1"
                     className="h-10 rounded-xl border border-brand-200 px-3 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-400"
                   />
                 </FormField>
 
+                {form.usageMode === 'limited' ? (
+                  <FormField label="Total uses available" error={formErrors.usageLimit}>
+                    <input
+                      name="usageLimit"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.usageLimit}
+                      onChange={handleChange}
+                      placeholder="e.g. 100"
+                      className="h-10 rounded-xl border border-brand-200 px-3 text-sm text-brand-900 focus:outline-none focus:ring-2 focus:ring-brand-400"
+                    />
+                  </FormField>
+                ) : (
+                  <FormField label="Total uses available">
+                    <div className="flex h-10 items-center rounded-xl border border-dashed border-brand-200 bg-brand-50/50 px-3 text-sm text-stone-500">
+                      Unlimited until expiry
+                    </div>
+                  </FormField>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
                 <FormField label="Expiry Date" error={formErrors.expiryDate}>
                   <input
                     name="expiryDate"
@@ -472,6 +556,11 @@ export default function AdminCouponsPage() {
                   {Number(form.minOrderValue) > 0 && ` · min ₹${form.minOrderValue}`}
                   {' · '}
                   expires {formatDate(form.expiryDate)}
+                  {' · '}
+                  {form.usageMode === 'limited'
+                    ? `first ${form.usageLimit || '?'} uses`
+                    : 'open to everyone'}
+                  {` · ${form.perUserLimit || 1}× per customer`}
                 </div>
               )}
 

@@ -29,8 +29,7 @@ function validatePayload(payload, { mode }) {
       'discountType',
       'value',
       'minOrderValue',
-      'expiryDate',
-      'usageLimit'
+      'expiryDate'
     ];
 
     for (const field of requiredFields) {
@@ -54,11 +53,15 @@ function validatePayload(payload, { mode }) {
       errors.push('minOrderValue must be a number greater than or equal to 0.');
     }
 
-    if (
-      payload.usageLimit !== undefined &&
-      (!Number.isInteger(Number(payload.usageLimit)) || Number(payload.usageLimit) < 1)
-    ) {
+    const hasTotal = payload.usageLimit !== undefined && payload.usageLimit !== null && payload.usageLimit !== '';
+    if (hasTotal && (!Number.isInteger(Number(payload.usageLimit)) || Number(payload.usageLimit) < 1)) {
       errors.push('usageLimit must be an integer greater than 0.');
+    }
+    if (
+      payload.perUserLimit !== undefined &&
+      (!Number.isInteger(Number(payload.perUserLimit)) || Number(payload.perUserLimit) < 1)
+    ) {
+      errors.push('perUserLimit must be an integer greater than 0.');
     }
 
     if (payload.expiryDate !== undefined && Number.isNaN(new Date(payload.expiryDate).getTime())) {
@@ -67,7 +70,7 @@ function validatePayload(payload, { mode }) {
   }
 
   if (mode === 'update') {
-    const updatableFields = ['code', 'discountType', 'value', 'minOrderValue', 'expiryDate', 'usageLimit'];
+    const updatableFields = ['code', 'discountType', 'value', 'minOrderValue', 'expiryDate', 'usageLimit', 'perUserLimit', 'usageMode'];
     const providedFields = updatableFields.filter((field) => payload[field] !== undefined);
 
     if (providedFields.length === 0) {
@@ -93,11 +96,15 @@ function validatePayload(payload, { mode }) {
       errors.push('minOrderValue must be a number greater than or equal to 0.');
     }
 
-    if (
-      payload.usageLimit !== undefined &&
-      (!Number.isInteger(Number(payload.usageLimit)) || Number(payload.usageLimit) < 1)
-    ) {
+    const hasTotal = payload.usageLimit !== undefined && payload.usageLimit !== null && payload.usageLimit !== '';
+    if (hasTotal && (!Number.isInteger(Number(payload.usageLimit)) || Number(payload.usageLimit) < 1)) {
       errors.push('usageLimit must be an integer greater than 0.');
+    }
+    if (
+      payload.perUserLimit !== undefined &&
+      (!Number.isInteger(Number(payload.perUserLimit)) || Number(payload.perUserLimit) < 1)
+    ) {
+      errors.push('perUserLimit must be an integer greater than 0.');
     }
 
     if (payload.expiryDate !== undefined && Number.isNaN(new Date(payload.expiryDate).getTime())) {

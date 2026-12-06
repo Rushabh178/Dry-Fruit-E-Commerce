@@ -1,4 +1,5 @@
 import cookieParser from 'cookie-parser';
+import { UPLOADS_DIR } from './utils/deliveryProofStorage.js';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -9,6 +10,9 @@ import { globalErrorHandler, notFoundHandler } from './middlewares/error.middlew
 import apiRouter from './routes/index.js';
 
 const app = express();
+
+// Behind Caddy/nginx: trust one proxy hop so req.protocol, rate limiting and client IPs are correct.
+app.set('trust proxy', 1);
 
 app.use(
   helmet({
@@ -52,6 +56,17 @@ app.use(
     standardHeaders: true,
     legacyHeaders: false
   })
+);
+
+// Locally stored uploads (delivery proof photos when Cloudinary is not configured).
+app.use(
+  '/uploads',
+  (_req, res, next) => {
+    // The client runs on a different origin; helmet's default would block <img> loads.
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    next();
+  },
+  express.static(UPLOADS_DIR, { fallthrough: false, index: false, dotfiles: 'deny' })
 );
 
 app.get('/health', (_req, res) => {

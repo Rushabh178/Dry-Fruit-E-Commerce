@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { realtimePlugin } from '../../utils/realtime.js';
 
 const reviewSchema = new mongoose.Schema(
   {
@@ -6,7 +7,7 @@ const reviewSchema = new mongoose.Schema(
     userName: { type: String, required: true, trim: true },
     rating: { type: Number, required: true, min: 1, max: 5 },
     comment: { type: String, required: true, trim: true },
-    status: { type: String, enum: ['pending', 'approved', 'hidden'], default: 'pending' },
+    status: { type: String, enum: ['pending', 'approved', 'hidden'], default: 'approved' },
     featured: { type: Boolean, default: false }
   },
   { timestamps: true }
@@ -37,7 +38,11 @@ const productSchema = new mongoose.Schema(
     featured: { type: Boolean, default: false },
     reviews: { type: [reviewSchema], default: [] },
     // Weight-based variants (optional — if empty, product uses base price/stock)
-    variants: { type: [variantSchema], default: [] }
+    variants: { type: [variantSchema], default: [] },
+    // Product-page info blocks (one string per bullet). Empty = use the store-wide default / category text.
+    benefits: { type: [String], default: [] },
+    storageInstructions: { type: [String], default: [] },
+    deliveryInfo: { type: [String], default: [] }
   },
   { timestamps: true }
 );
@@ -45,6 +50,8 @@ const productSchema = new mongoose.Schema(
 productSchema.index({ category: 1 });
 productSchema.index({ featured: 1 });
 productSchema.index({ name: 1 });
+
+productSchema.plugin(realtimePlugin('products', (p) => ({ id: p._id })));
 
 const Product = mongoose.models.Product || mongoose.model('Product', productSchema);
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
+import { useLiveVersion } from '../components/live/Live.jsx';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
 import { addBanner, deleteBanner, listBanners, updateBanner } from '../services/site/siteApi.js';
 
@@ -54,7 +55,6 @@ function AdminBannersPage() {
   const [image, setImage] = useState(null);
 
   async function loadBanners() {
-    setLoading(true);
     try {
       const data = await listBanners();
       setBanners(Array.isArray(data) ? data : []);
@@ -65,9 +65,10 @@ function AdminBannersPage() {
     }
   }
 
+  const liveVersion = useLiveVersion();
   useEffect(() => {
     loadBanners();
-  }, []);
+  }, [liveVersion]);
 
   const liveCount = useMemo(
     () => banners.filter((banner) => resolveStatus(banner).label === 'Live (Auto)').length,

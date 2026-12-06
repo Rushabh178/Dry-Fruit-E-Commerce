@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import adminRoutes from '../../modules/admin/admin.routes.js';
+import { realtimeRoutes } from '../../utils/realtime.js';
+import accessRoutes from '../../modules/access/access.routes.js';
 import addressRoutes from '../../modules/address/address.routes.js';
 import authRoutes from '../../modules/auth/auth.routes.js';
 import couponsRoutes from '../../modules/coupons/coupons.routes.js';
@@ -27,6 +29,8 @@ v1Router.use('/orders', ordersRoutes);
 v1Router.use('/payments', paymentsRoutes);
 v1Router.use('/users', usersRoutes);
 v1Router.use('/admin', adminRoutes);
+v1Router.use('/access', accessRoutes);
+v1Router.use('/realtime', realtimeRoutes);
 v1Router.use('/wishlist', wishlistRoutes);
 v1Router.use('/site', siteRoutes);
 

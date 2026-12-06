@@ -52,3 +52,10 @@ export async function setUserActiveStatus(userId, isActive) {
   );
   return response.data?.data || null;
 }
+
+export async function updateUserAccount(userId, payload) {
+  const response = await adminClient.patch(`/admin/users/${userId}`, payload, {
+    headers: getAdminAuthHeaders()
+  });
+  return response.data?.data || null;
+}

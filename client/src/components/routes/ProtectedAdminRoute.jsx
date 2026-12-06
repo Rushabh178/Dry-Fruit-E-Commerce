@@ -1,31 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { verifyAdminSession } from '../../services/admin/adminDashboardApi.js';
+import {
+  ADMIN_TOKEN_KEY,
+  CONSOLE_ROLES,
+  ROLE_HOME,
+  decodeJwtPayload
+} from '../../services/admin/adminSession.js';
+import { getStaffSummary } from '../../services/staff/staffApi.js';
 
-const ADMIN_TOKEN_KEY = 'admin_access_token';
 const LOGIN_PATH = '/secure-admin-login';
 
-function decodeJwtPayload(token) {
-  if (!token || typeof token !== 'string') {
-    return null;
-  }
-
-  const tokenParts = token.split('.');
-  if (tokenParts.length < 2) {
-    return null;
-  }
-
-  try {
-    const base64 = tokenParts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-    const decoded = atob(padded);
-    return JSON.parse(decoded);
-  } catch (_error) {
-    return null;
-  }
-}
-
-function ProtectedAdminRoute() {
+function ProtectedAdminRoute({ allowedRoles = CONSOLE_ROLES }) {
   const location = useLocation();
   const token = localStorage.getItem(ADMIN_TOKEN_KEY);
   const [isChecking, setIsChecking] = useState(true);
@@ -34,7 +20,7 @@ function ProtectedAdminRoute() {
   const role = payload?.role;
   const hasToken = Boolean(token);
   const hasValidPayload = Boolean(payload);
-  const hasValidRole = ['admin', 'superadmin'].includes(role);
+  const hasValidRole = ['admin', 'superadmin', 'inventory_manager', 'staff', 'delivery'].includes(role);
   const isExpired = typeof payload?.exp === 'number' && Date.now() / 1000 >= payload.exp;
   const hasLocalValidationError = !hasToken || !hasValidPayload || !hasValidRole || isExpired;
 
@@ -51,7 +37,8 @@ function ProtectedAdminRoute() {
     }
 
     setIsChecking(true);
-    verifyAdminSession()
+    // Delivery accounts have no access to /admin/status, so verify them via their own endpoint.
+    (role === 'delivery' ? getStaffSummary() : verifyAdminSession())
       .then(() => {
         if (!mounted) return;
         setIsAllowed(true);
@@ -69,7 +56,7 @@ function ProtectedAdminRoute() {
     return () => {
       mounted = false;
     };
-  }, [hasLocalValidationError, token]);
+  }, [hasLocalValidationError, token, role]);
 
   if (isChecking) {
     return (
@@ -85,6 +72,11 @@ function ProtectedAdminRoute() {
 
   if (!isAllowed) {
     return <Navigate to={LOGIN_PATH} replace state={{ from: location }} />;
+  }
+
+  // Right account, wrong area → send them to their own home.
+  if (!allowedRoles.includes(role)) {
+    return <Navigate to={ROLE_HOME[role] || LOGIN_PATH} replace />;
   }
 
   return <Outlet />;

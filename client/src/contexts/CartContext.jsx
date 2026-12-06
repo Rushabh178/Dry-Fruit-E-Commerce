@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const CART_STORAGE_KEY = 'ng_cart_items';
+const BUY_NOW_STORAGE_KEY = 'ng_buy_now_item';
 const CartContext = createContext(null);
 
 function isMongoObjectId(value) {
@@ -73,8 +74,19 @@ function normalizeItem(product, quantity) {
   };
 }
 
+function parseStoredBuyNowItem() {
+  try {
+    const raw = sessionStorage.getItem(BUY_NOW_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
+  // "Buy Now" item: checked out on its own, never merged into the cart.
+  const [buyNowItem, setBuyNowItemState] = useState(() => parseStoredBuyNowItem());
 
   useEffect(() => {
     setItems(parseStoredCartItems());
@@ -129,6 +141,17 @@ export function CartProvider({ children }) {
     setItems([]);
   };
 
+  const setBuyNowItem = (product, quantity = 1) => {
+    const item = normalizeItem(product, quantity);
+    sessionStorage.setItem(BUY_NOW_STORAGE_KEY, JSON.stringify(item));
+    setBuyNowItemState(item);
+  };
+
+  const clearBuyNow = () => {
+    sessionStorage.removeItem(BUY_NOW_STORAGE_KEY);
+    setBuyNowItemState(null);
+  };
+
   const itemCount = useMemo(
     () => items.reduce((total, item) => total + item.quantity, 0),
     [items]
@@ -147,9 +170,12 @@ export function CartProvider({ children }) {
       addToCart,
       updateQuantity,
       removeFromCart,
-      clearCart
+      clearCart,
+      buyNowItem,
+      setBuyNowItem,
+      clearBuyNow
     }),
-    [items, itemCount, subtotal]
+    [items, itemCount, subtotal, buyNowItem]
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

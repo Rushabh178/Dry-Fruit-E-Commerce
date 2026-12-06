@@ -1,16 +1,27 @@
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import NotificationBell from '../components/staff/NotificationBell.jsx';
+import useStaffNotifications from '../hooks/useStaffNotifications.js';
+import usePermissions from '../hooks/usePermissions.js';
+import ReadOnlyGuard from '../components/routes/ReadOnlyGuard.jsx';
+import { ROLE_LABELS, clearAdminSession, getAdminRole } from '../services/admin/adminSession.js';
 
+// `view`  → permission(s) needed to open the page and see it in the menu
+// `write` → permission(s) needed to change anything on it (without them the page is read-only)
+// `selfGated` → the page disables its own write controls (so tabs / filters keep working in read-only mode)
 const NAV_LINKS = [
-  { to: '/admin/dashboard', label: 'Dashboard' },
-  { to: '/admin/products', label: 'Products' },
-  { to: '/admin/orders', label: 'Orders' },
-  { to: '/admin/coupons', label: 'Coupons' },
-  { to: '/admin/reviews', label: 'Reviews' },
-  { to: '/admin/users', label: 'Users' },
-  { to: '/admin/admins', label: 'Admins' },
-  { to: '/admin/homepage', label: 'Homepage CMS' },
-  { to: '/admin/banners', label: 'Banners' },
-  { to: '/admin/inventory', label: 'Inventory' }
+  { to: '/admin/dashboard', label: 'Dashboard', view: ['dashboard.view'], selfGated: true },
+  { to: '/admin/products', label: 'Products', view: ['products.view'], write: ['products.create', 'products.edit', 'products.delete'] },
+  { to: '/admin/orders', label: 'Orders', view: ['orders.view'], write: ['orders.update_status', 'orders.assign'] },
+  { to: '/admin/customers', label: 'Customers', view: ['customers.view'], write: ['customers.manage'], selfGated: true },
+  { to: '/admin/coupons', label: 'Coupons', view: ['coupons.view'], write: ['coupons.create', 'coupons.edit', 'coupons.delete'] },
+  { to: '/admin/reviews', label: 'Reviews', view: ['reviews.view'], write: ['reviews.moderate'] },
+  { to: '/admin/users', label: 'Users', view: ['users.view'], write: ['users.manage'], selfGated: true },
+  { to: '/admin/admins', label: 'Staff', view: ['staff.view'], write: ['staff.manage'], selfGated: true },
+  { to: '/admin/access', label: 'Access Control', view: ['access.view', 'access.manage'], write: ['access.manage'], selfGated: true },
+  { to: '/admin/homepage', label: 'Homepage CMS', view: ['homepage.view'], write: ['homepage.edit'] },
+  { to: '/admin/banners', label: 'Banners', view: ['banners.view'], write: ['banners.edit'] },
+  { to: '/admin/inventory', label: 'Inventory', view: ['inventory.view'], write: ['inventory.update'] }
 ];
 
 const ACTIVE_CLS   = 'bg-brand-100 font-semibold text-brand-900';
@@ -18,24 +29,51 @@ const INACTIVE_CLS = 'text-brand-600 hover:bg-brand-50 hover:text-brand-900';
 
 function AdminLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const role = getAdminRole();
+  const { summary } = useStaffNotifications();
+  const { loading, can, group } = usePermissions();
+
+  const allowed = (link) => {
+    return can(...link.view);
+  };
+
+  const navLinks = useMemo(
+    () => (loading ? [] : NAV_LINKS.filter(allowed)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loading, can, role]
+  );
+
+  const current = NAV_LINKS.find((link) => location.pathname === link.to);
+  const isReadOnlyPage = Boolean(current?.write) && !loading && !can(...current.write);
 
   function handleLogout() {
-    localStorage.removeItem('admin_access_token');
+    clearAdminSession();
     navigate('/secure-admin-login', { replace: true });
   }
+
+  // Not allowed on this page (e.g. an admin just removed the permission) → go to the first page they can use.
+  if (!loading && current && !allowed(current)) {
+    const fallback = navLinks[0]?.to;
+    if (fallback && fallback !== location.pathname) return <Navigate to={fallback} replace />;
+  }
+
+  const roleLabel = group?.name && role !== 'admin' && role !== 'superadmin' ? group.name : ROLE_LABELS[role];
 
   return (
     <div className="min-h-screen bg-[radial-gradient(circle_at_top,_#fffdf8_0%,_#f2e4cb_45%,_#e7cfab_100%)] text-brand-900">
       <a href="#admin-main" className="skip-link">Skip to content</a>
       <header role="banner" className="border-b border-brand-200/70 bg-white/85 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <Link to="/admin/dashboard" className="group block">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-700 transition group-hover:text-brand-600">Secure Zone</p>
+          <Link to={navLinks[0]?.to || '/admin/dashboard'} className="group block">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-700 transition group-hover:text-brand-600">
+              {roleLabel || 'Secure Zone'}
+            </p>
             <h1 className="text-2xl font-semibold text-brand-900 transition group-hover:text-brand-700">NutriGold Admin</h1>
           </Link>
 
           <nav aria-label="Admin navigation" className="flex flex-wrap items-center gap-1">
-            {NAV_LINKS.map(({ to, label }) => (
+            {navLinks.map(({ to, label }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -48,18 +86,36 @@ function AdminLayout() {
             ))}
           </nav>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="rounded-xl border border-brand-200 bg-white px-3 py-2 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 active:scale-95"
-          >
-            Logout
-          </button>
+          <div className="flex items-center gap-2">
+            <NotificationBell summary={summary} linkTo="/admin/orders" />
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-xl border border-brand-200 bg-white px-3 py-2 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 active:scale-95"
+            >
+              Logout
+            </button>
+          </div>
         </div>
       </header>
 
       <main id="admin-main" role="main" className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
-        <Outlet />
+        {isReadOnlyPage ? (
+          <>
+            <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+              👁 Read-only access — your group can view this page but not make changes.
+            </p>
+            {current?.selfGated ? (
+              <Outlet />
+            ) : (
+              <ReadOnlyGuard>
+                <Outlet />
+              </ReadOnlyGuard>
+            )}
+          </>
+        ) : (
+          <Outlet />
+        )}
       </main>
     </div>
   );

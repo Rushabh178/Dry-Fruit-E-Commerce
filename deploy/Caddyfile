@@ -1,0 +1,22 @@
+# {$SITE_ADDRESS} is your domain (e.g. nutrigold.duckdns.org) → Caddy gets a free Let's Encrypt certificate.
+# Use ":80" for plain HTTP (testing by IP only).
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	# API + realtime (Server-Sent Events need buffering off so updates arrive instantly).
+	handle /api/* {
+		reverse_proxy api:5000 {
+			flush_interval -1
+		}
+	}
+	handle /health {
+		reverse_proxy api:5000
+	}
+
+	# React single-page app.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

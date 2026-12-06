@@ -299,9 +299,11 @@ function HomePage() {
                   </div>
                 ))
               : categories.map((category) => (
-                  <article
+                  <Link
                     key={category.key}
-                    className="premium-shell group min-w-[68%] snap-start overflow-hidden rounded-[24px] p-3 sm:min-w-[45%] lg:min-w-[28%]"
+                    to={`/products?category=${encodeURIComponent(category.name)}`}
+                    aria-label={`Shop ${category.name}`}
+                    className="premium-shell group block min-w-[68%] snap-start overflow-hidden rounded-[24px] p-3 transition hover:-translate-y-1 hover:shadow-lg sm:min-w-[45%] lg:min-w-[28%]"
                   >
                     <div className="overflow-hidden rounded-2xl">
                       <SmartImage
@@ -311,7 +313,7 @@ function HomePage() {
                       />
                     </div>
                     <p className="p-3 text-xl font-semibold text-brand-900">{category.name}</p>
-                  </article>
+                  </Link>
                 ))}
           </motion.div>
           {!loadingProducts && productsError ? (

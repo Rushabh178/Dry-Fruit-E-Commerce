@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { adminOnly, protect } from '../../middlewares/auth.middleware.js';
+import { protect, requirePermission } from '../../middlewares/auth.middleware.js';
 import { uploadSiteImage } from '../../middlewares/upload.middleware.js';
 import {
   addBanner,
@@ -10,6 +10,7 @@ import {
   updateBanner,
   updateFeaturedCategories,
   updateHero,
+  updateProductDefaults,
   updateSale,
   updateVisibility
 } from './site.controller.js';
@@ -20,14 +21,15 @@ const siteRoutes = Router();
 siteRoutes.get('/homepage', getHomepage);
 
 // Admin-protected
-siteRoutes.patch('/hero', protect, adminOnly, uploadSiteImage, updateHero);
-siteRoutes.get('/sale', protect, adminOnly, getSale);
-siteRoutes.patch('/sale', protect, adminOnly, updateSale);
-siteRoutes.patch('/visibility', protect, adminOnly, updateVisibility);
-siteRoutes.patch('/categories/featured', protect, adminOnly, updateFeaturedCategories);
-siteRoutes.get('/banners', protect, adminOnly, listBanners);
-siteRoutes.post('/banners', protect, adminOnly, uploadSiteImage, addBanner);
-siteRoutes.patch('/banners/:bannerId', protect, adminOnly, uploadSiteImage, updateBanner);
-siteRoutes.delete('/banners/:bannerId', protect, adminOnly, deleteBanner);
+siteRoutes.patch('/hero', protect, requirePermission('homepage.edit'), uploadSiteImage, updateHero);
+siteRoutes.patch('/product-defaults', protect, requirePermission('products.edit'), updateProductDefaults);
+siteRoutes.get('/sale', protect, requirePermission('homepage.view'), getSale);
+siteRoutes.patch('/sale', protect, requirePermission('homepage.edit'), updateSale);
+siteRoutes.patch('/visibility', protect, requirePermission('homepage.edit'), updateVisibility);
+siteRoutes.patch('/categories/featured', protect, requirePermission('homepage.edit'), updateFeaturedCategories);
+siteRoutes.get('/banners', protect, requirePermission('banners.view'), listBanners);
+siteRoutes.post('/banners', protect, requirePermission('banners.edit'), uploadSiteImage, addBanner);
+siteRoutes.patch('/banners/:bannerId', protect, requirePermission('banners.edit'), uploadSiteImage, updateBanner);
+siteRoutes.delete('/banners/:bannerId', protect, requirePermission('banners.edit'), deleteBanner);
 
 export default siteRoutes;

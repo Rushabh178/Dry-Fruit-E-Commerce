@@ -14,8 +14,12 @@
  */
 
 import 'dotenv/config';
+import dns from 'node:dns';
 import mongoose from 'mongoose';
 import User from '../modules/users/users.model.js';
+
+// Node's resolver can fail SRV lookups (mongodb+srv) with some system DNS setups.
+dns.setServers(['8.8.8.8', '1.1.1.1']);
 
 // ── Pre-flight validation ─────────────────────────────────────────────────────
 

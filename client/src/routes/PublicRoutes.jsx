@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { Navigate } from 'react-router-dom';
+import Live from '../components/live/Live.jsx';
 import ProtectedCustomerRoute from '../components/routes/ProtectedCustomerRoute.jsx';
 import AccountLayout from '../layouts/AccountLayout.jsx';
 import MainLayout from '../layouts/MainLayout.jsx';
@@ -28,30 +29,31 @@ export function createPublicRoutes(wrap) {
     {
       element: <MainLayout />,
       children: [
-        { index: true, element: wrap(<HomePage />) },
-        { path: 'products', element: wrap(<ShopPage />) },
-        { path: 'product/:id', element: wrap(<ProductPage />) },
-        { path: 'products/:productSlug', element: wrap(<ProductPage />) },
-        { path: 'orders', element: wrap(<OrdersPage />) },
-        { path: 'orders/:orderId/tracking', element: wrap(<OrderTrackingPage />) },
+        { index: true, element: wrap(<Live remount topics={['products', 'site', 'coupons']}><HomePage /></Live>) },
+        { path: 'products', element: wrap(<Live remount topics={['products', 'site']}><ShopPage /></Live>) },
+        { path: 'product/:id', element: wrap(<Live remount topics={['products']}><ProductPage /></Live>) },
+        { path: 'products/:productSlug', element: wrap(<Live remount topics={['products']}><ProductPage /></Live>) },
+        { path: 'orders', element: wrap(<Live remount topics={['orders']}><OrdersPage /></Live>) },
+        { path: 'orders/:orderId/tracking', element: wrap(<Live remount topics={['orders']}><OrderTrackingPage /></Live>) },
         { path: 'cart', element: wrap(<CartPage />) },
         { path: 'wishlist', element: wrap(<WishlistPage />) },
-        { path: 'checkout', element: wrap(<CheckoutPage />) },
         { path: 'payment/success', element: wrap(<PaymentSuccess />) },
         { path: 'payment/failure', element: wrap(<PaymentFailure />) },
         {
           element: <ProtectedCustomerRoute />,
           children: [
+            // Login required: unauthenticated users are sent to /login and returned here afterwards.
+            { path: 'checkout', element: wrap(<CheckoutPage />) },
             {
               path: 'account',
               element: wrap(<AccountLayout />),
               children: [
                 { index: true, element: wrap(<AccountHomePage />) },
-                { path: 'orders', element: wrap(<OrdersPage />) },
+                { path: 'orders', element: wrap(<Live remount topics={['orders']}><OrdersPage /></Live>) },
                 { path: 'addresses', element: wrap(<AccountAddressesPage />) },
                 { path: 'wishlist', element: wrap(<WishlistPage />) },
                 { path: 'profile', element: wrap(<AccountProfilePage />) },
-                { path: 'coupons', element: wrap(<AccountCouponsPage />) }
+                { path: 'coupons', element: wrap(<Live remount topics={['coupons']}><AccountCouponsPage /></Live>) }
               ]
             }
           ]

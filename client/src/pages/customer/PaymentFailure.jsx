@@ -99,7 +99,7 @@ export default function PaymentFailure() {
       {/* CTAs */}
       <motion.div variants={item} className="mt-7 flex flex-col gap-3 sm:flex-row">
         <button
-          onClick={() => navigate('/checkout', { replace: true })}
+          onClick={() => navigate(state?.retryPath || '/checkout', { replace: true })}
           className="inline-flex h-12 items-center justify-center rounded-full bg-brand-800 px-7 text-sm font-semibold text-white transition hover:bg-brand-900"
         >
           Try Again

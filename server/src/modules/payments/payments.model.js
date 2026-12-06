@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { realtimePlugin } from '../../utils/realtime.js';
 
 const paymentSchema = new mongoose.Schema(
   {
@@ -34,6 +35,8 @@ paymentSchema.index(
     }
   }
 );
+
+paymentSchema.plugin(realtimePlugin('payments', (p) => ({ id: p._id, userId: p.userId })));
 
 const Payment = mongoose.models.Payment || mongoose.model('Payment', paymentSchema);
 

@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { loginAdmin } from '../../services/admin/adminDashboardApi.js';
+import { ROLE_HOME } from '../../services/admin/adminSession.js';
 
 const initialForm = {
 	email: '',
@@ -75,8 +76,11 @@ function AdminLogin() {
 
 			localStorage.setItem('admin_access_token', token);
 			toast.success('Admin login successful.');
-			const nextPath = location.state?.from?.pathname || '/admin/dashboard';
-			navigate(nextPath, { replace: true });
+			const roleHome = ROLE_HOME[user.role] || '/admin/dashboard';
+			const requested = location.state?.from?.pathname;
+			// Only honour the requested page when it belongs to this role's area.
+			const sameArea = requested && (user.role === 'delivery' ? requested.startsWith('/delivery') : requested.startsWith('/admin'));
+			navigate(sameArea ? requested : roleHome, { replace: true });
 		} catch (error) {
 			toast.error(error?.response?.data?.message || error?.message || 'Unable to sign in with admin credentials.');
 		} finally {
@@ -98,7 +102,7 @@ function AdminLogin() {
 					<h1 id="admin-login-title" className="mt-2 text-3xl font-semibold leading-tight">
 						Admin Login
 					</h1>
-					<p className="mt-2 text-sm text-brand-100/90">Restricted console access for operations team.</p>
+					<p className="mt-2 text-sm text-brand-100/90">Restricted access for admins, inventory managers and delivery staff.</p>
 				</div>
 
 				<form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4 rounded-[22px] bg-white/85 p-4 sm:p-5">

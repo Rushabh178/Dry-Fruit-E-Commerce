@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import usePermissions from '../../hooks/usePermissions.js';
+import { useLiveVersion } from '../../components/live/Live.jsx';
 import { getAdminReviews, updateReview } from '../../services/reviews/reviewsApi.js';
 
-const STATUS_TABS = ['all', 'pending', 'approved', 'hidden', 'featured'];
+const STATUS_TABS = ['all', 'visible', 'hidden', 'featured'];
 
 const STATUS_COLOR = {
-  pending: 'bg-amber-100 text-amber-800',
   approved: 'bg-green-100 text-green-800',
   hidden: 'bg-red-100 text-red-800'
 };
@@ -26,9 +27,10 @@ export default function AdminReviewsPage() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all');
   const [search, setSearch] = useState('');
+  const { can } = usePermissions();
+  const readOnly = !can('reviews.moderate');
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const data = await getAdminReviews();
       setReviews(data);
@@ -39,15 +41,15 @@ export default function AdminReviewsPage() {
     }
   }, []);
 
+  const liveVersion = useLiveVersion();
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, liveVersion]);
 
   const tabCounts = useMemo(
     () => ({
       all: reviews.length,
-      pending: reviews.filter((r) => r.status === 'pending').length,
-      approved: reviews.filter((r) => r.status === 'approved').length,
+      visible: reviews.filter((r) => r.status !== 'hidden').length,
       hidden: reviews.filter((r) => r.status === 'hidden').length,
       featured: reviews.filter((r) => r.featured).length
     }),
@@ -59,7 +61,8 @@ export default function AdminReviewsPage() {
     return reviews
       .filter((r) => {
         if (activeTab === 'featured') return r.featured;
-        if (activeTab !== 'all') return r.status === activeTab;
+        if (activeTab === 'visible') return r.status !== 'hidden';
+        if (activeTab === 'hidden') return r.status === 'hidden';
         return true;
       })
       .filter((r) => {
@@ -98,6 +101,7 @@ export default function AdminReviewsPage() {
           <button
             key={tab}
             type="button"
+            data-ro-ok
             onClick={() => setActiveTab(tab)}
             className={`rounded-xl px-4 py-2 text-sm font-semibold capitalize transition ${
               activeTab === tab
@@ -133,13 +137,13 @@ export default function AdminReviewsPage() {
                 <th className="px-4 py-3">Rating</th>
                 <th className="px-4 py-3">Review</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Actions</th>
+                {!readOnly && <th className="px-4 py-3">Actions</th>}
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-brand-500">
+                  <td colSpan={readOnly ? 5 : 6} className="px-4 py-12 text-center text-brand-500">
                     No reviews found.
                   </td>
                 </tr>
@@ -168,7 +172,7 @@ export default function AdminReviewsPage() {
                       <span
                         className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_COLOR[review.status] || 'bg-brand-100 text-brand-700'}`}
                       >
-                        {review.status}
+                        {review.status === 'hidden' ? 'hidden' : 'visible'}
                       </span>
                       {review.featured && (
                         <span className="inline-block rounded-full bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-800">
@@ -178,9 +182,9 @@ export default function AdminReviewsPage() {
                     </div>
                   </td>
 
-                  <td className="px-4 py-3">
+                  {!readOnly && <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5">
-                      {review.status !== 'approved' && (
+                      {review.status === 'hidden' && (
                         <button
                           type="button"
                           onClick={() =>
@@ -188,7 +192,7 @@ export default function AdminReviewsPage() {
                           }
                           className="rounded-lg bg-green-100 px-2 py-1 text-xs font-semibold text-green-800 transition hover:bg-green-200"
                         >
-                          Approve
+                          Show
                         </button>
                       )}
                       {review.status !== 'hidden' && (
@@ -224,7 +228,7 @@ export default function AdminReviewsPage() {
                         </button>
                       )}
                     </div>
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </tbody>

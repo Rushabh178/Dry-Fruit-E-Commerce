@@ -26,6 +26,11 @@ export const removeAdminUser = asyncHandler(async (req, res) => {
   return res.status(200).json(createApiResponse({ message: 'Admin user removed successfully.', data }));
 });
 
+export const listDeliveryAgents = asyncHandler(async (_req, res) => {
+  const data = await adminService.listDeliveryAgents();
+  return res.status(200).json(createApiResponse({ message: 'Delivery agents fetched successfully.', data }));
+});
+
 export const getPaymentReconciliation = asyncHandler(async (_req, res) => {
   const data = await adminService.getPaymentReconciliation();
   return res.status(200).json(createApiResponse({ message: 'Payment reconciliation fetched successfully.', data }));
@@ -57,6 +62,21 @@ export const listUsers = asyncHandler(async (req, res) => {
     limit: req.query.limit
   });
   return res.status(200).json(createApiResponse({ message: 'Users fetched successfully.', data }));
+});
+
+export const updateUser = asyncHandler(async (req, res) => {
+  const data = await adminService.updateUser(req.params.userId, req.body);
+  return res.status(200).json(createApiResponse({ message: 'User updated.', data }));
+});
+
+export const listCustomers = asyncHandler(async (_req, res) => {
+  const data = await adminService.listCustomers();
+  return res.status(200).json(createApiResponse({ message: 'Customers fetched successfully.', data }));
+});
+
+export const setCustomerActive = asyncHandler(async (req, res) => {
+  const data = await adminService.setCustomerActive(req.params.userId, req.body?.isActive);
+  return res.status(200).json(createApiResponse({ message: 'Customer updated.', data }));
 });
 
 export const deleteCustomer = asyncHandler(async (req, res) => {

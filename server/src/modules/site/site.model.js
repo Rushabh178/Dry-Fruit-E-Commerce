@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { realtimePlugin } from '../../utils/realtime.js';
 
 const bannerSchema = new mongoose.Schema(
   {
@@ -65,6 +66,26 @@ const siteSettingsSchema = new mongoose.Schema(
       default: []
     },
 
+    // Store-wide text shown on every product page (a product can override it)
+    productDefaults: {
+      deliveryInfo: {
+        type: [String],
+        default: () => [
+          'Same-day dispatch for orders placed before 2 PM.',
+          'Estimated delivery in 2-5 business days based on location.',
+          'Secure, food-safe premium packaging for every order.'
+        ]
+      },
+      storageInstructions: {
+        type: [String],
+        default: () => [
+          'Store in a cool, dry place in an airtight container.',
+          'Refrigerate after opening for longer freshness.',
+          'Keep away from direct sunlight and moisture.'
+        ]
+      }
+    },
+
     // Scheduled banners
     banners: { type: [bannerSchema], default: [] }
   },
@@ -93,6 +114,8 @@ siteSettingsSchema.virtual('isSaleLive').get(function computeIsSaleLive() {
 
 siteSettingsSchema.set('toJSON', { virtuals: true });
 siteSettingsSchema.set('toObject', { virtuals: true });
+
+siteSettingsSchema.plugin(realtimePlugin('site'));
 
 const SiteSettings =
   mongoose.models.SiteSettings || mongoose.model('SiteSettings', siteSettingsSchema);

@@ -1,0 +1,16 @@
+# API image — build from the repository root:  docker build -f deploy/Dockerfile.api .
+FROM node:20-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+
+# Install only the server workspace's dependencies (cached unless package files change).
+COPY package.json package-lock.json ./
+COPY server/package.json server/package.json
+COPY client/package.json client/package.json
+RUN npm ci --omit=dev -w server --include-workspace-root=false
+
+COPY server server
+WORKDIR /app/server
+USER node
+EXPOSE 5000
+CMD ["node", "src/server.js"]

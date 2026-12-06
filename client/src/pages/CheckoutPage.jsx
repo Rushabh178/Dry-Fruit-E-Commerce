@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
@@ -39,6 +39,29 @@ function formReducer(state, action) {
   return { ...state, [action.field]: action.value };
 }
 
+// The checkout form is remembered in this browser so it is pre-filled next time
+// (also survives the login redirect and accidental refreshes).
+const CHECKOUT_DRAFT_KEY = 'ng_checkout_draft';
+
+function loadCheckoutDraft() {
+  try {
+    const raw = localStorage.getItem(CHECKOUT_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const form = { ...INITIAL_FORM };
+    for (const key of Object.keys(INITIAL_FORM)) {
+      if (parsed.form && parsed.form[key] !== undefined) form[key] = parsed.form[key];
+    }
+    const hasData = ['fullName', 'phone', 'city', 'state', 'pincode', 'street'].some((k) =>
+      String(form[k] || '').trim()
+    );
+    return hasData ? { form, deliverySlot: Number(parsed.deliverySlot) || 0 } : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 function validateForm(form) {
   const required = ['fullName', 'phone', 'city', 'state', 'pincode', 'street'];
   for (const key of required) {
@@ -75,16 +98,31 @@ function formatAddressType(type) {
 function CheckoutPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { items, subtotal, clearCart } = useCart();
+  const { items: cartItems, clearCart, buyNowItem, clearBuyNow } = useCart();
   const autoAppliedCouponRef = useRef('');
 
-  const [form, dispatchForm] = useReducer(formReducer, INITIAL_FORM);
+  // "Buy Now" checks out only that product; normal checkout uses the whole cart.
+  const isBuyNow = searchParams.get('mode') === 'buy-now' && Boolean(buyNowItem);
+  const items = useMemo(() => (isBuyNow ? [buyNowItem] : cartItems), [isBuyNow, buyNowItem, cartItems]);
+  const subtotal = useMemo(
+    () => items.reduce((total, item) => total + item.price * item.quantity, 0),
+    [items]
+  );
+
+  const draftRef = useRef(null);
+  if (draftRef.current === null) draftRef.current = loadCheckoutDraft() || false;
+
+  const [form, dispatchForm] = useReducer(
+    formReducer,
+    INITIAL_FORM,
+    (initial) => (draftRef.current ? draftRef.current.form : initial)
+  );
   const [savedAddresses, setSavedAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [editingAddressId, setEditingAddressId] = useState('');
   const [addressBookLoading, setAddressBookLoading] = useState(true);
   const [addressSaving, setAddressSaving] = useState(false);
-  const [deliverySlot, setDeliverySlot] = useState(0);
+  const [deliverySlot, setDeliverySlot] = useState(draftRef.current ? draftRef.current.deliverySlot : 0);
   const [couponCodeInput, setCouponCodeInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponApplying, setCouponApplying] = useState(false);
@@ -141,6 +179,19 @@ function CheckoutPage() {
         return;
       }
 
+      if (draftRef.current) {
+        // Keep what the user typed last time; just link it to a saved address if it matches one.
+        const draft = draftRef.current.form;
+        const match = addresses.find(
+          (address) =>
+            String(address.street || '').trim() === draft.street.trim() &&
+            String(address.pincode || '').trim() === draft.pincode.trim() &&
+            String(address.phone || '').trim() === draft.phone.trim()
+        );
+        if (match) setSelectedAddressId(String(match._id));
+        return;
+      }
+
       const defaultAddress = addresses.find((address) => address.isDefault) || addresses[0];
       setSelectedAddressId(String(defaultAddress._id));
       hydrateFormFromAddress(defaultAddress);
@@ -154,6 +205,15 @@ function CheckoutPage() {
   useEffect(() => {
     fetchAddressBook();
   }, []);
+
+  // Persist the checkout form locally whenever it changes.
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({ form, deliverySlot }));
+    } catch (_error) {
+      // storage full / unavailable — ignore
+    }
+  }, [form, deliverySlot]);
 
   useEffect(() => {
     let mounted = true;
@@ -395,6 +455,9 @@ function CheckoutPage() {
         throw new Error('Razorpay key not configured. Contact support.');
       }
 
+      let lastFailure = null;
+      let paid = false;
+
       const rzp = new window.Razorpay({
         key: razorpayKey,
         amount: order.amount,
@@ -411,13 +474,15 @@ function CheckoutPage() {
           deliverySlot: deliverySlots[deliverySlot]
         },
         handler: async (response) => {
+          paid = true;
           try {
             const verified = await verifyRazorpayPayment({
               ...response,
               couponCode: appliedCoupon?.code || undefined
             });
             await saveAddressAfterOrder();
-            clearCart();
+            if (isBuyNow) clearBuyNow();
+            else clearCart();
             navigate('/payment/success', {
               replace: true,
               state: {
@@ -434,34 +499,40 @@ function CheckoutPage() {
           }
         },
         modal: {
-          ondismiss: () => {
+          ondismiss: async () => {
             setIsPaying(false);
-            toast('Payment cancelled.', { icon: 'ℹ️' });
+            if (paid) return;
+            if (!lastFailure) {
+              toast('Payment cancelled — your items are still here.', { icon: 'ℹ️' });
+              return;
+            }
+            try {
+              await reportRazorpayFailure({
+                reason: lastFailure.reason || 'payment_failed',
+                razorpayOrderId: lastFailure.metadata?.order_id || order.orderId,
+                metadata: lastFailure
+              });
+            } catch (_) { /* non-critical */ }
+            navigate('/payment/failure', {
+              state: {
+                reason: lastFailure.description,
+                code: lastFailure.code,
+                razorpayOrderId: order.orderId,
+                // Retry the SAME purchase (buy-now item or cart), not whatever is in the cart.
+                retryPath: isBuyNow ? '/checkout?mode=buy-now' : '/checkout'
+              }
+            });
           }
         },
         theme: { color: '#6f4724' }
       });
 
-      rzp.on('payment.failed', async (response) => {
-        const errorDesc = response?.error?.description || 'Payment failed. Please retry.';
-        setIsPaying(false);
-        toast.error(errorDesc);
-
-        try {
-          await reportRazorpayFailure({
-            reason: response?.error?.reason || 'payment_failed',
-            razorpayOrderId: response?.error?.metadata?.order_id,
-            metadata: response?.error ?? null
-          });
-        } catch (_) { /* non-critical */ }
-
-        navigate('/payment/failure', {
-          state: {
-            reason: errorDesc,
-            code: response?.error?.code,
-            razorpayOrderId: response?.error?.metadata?.order_id
-          }
-        });
+      // A failed attempt does NOT end checkout: Razorpay keeps its popup open so the
+      // customer can retry with another method (same order). We only remember the
+      // failure here and act on it if they close the popup without paying.
+      rzp.on('payment.failed', (response) => {
+        lastFailure = response?.error || { description: 'Payment failed. Please retry.' };
+        toast.error(`${lastFailure.description || 'Payment failed.'} You can retry in the payment window.`);
       });
 
       rzp.open();
@@ -489,7 +560,9 @@ function CheckoutPage() {
         transition={{ duration: 0.4 }}
       >
         <p className="text-5xl">🛒</p>
-        <h1 className="text-2xl font-semibold text-brand-900">Your cart is empty</h1>
+        <h1 className="text-2xl font-semibold text-brand-900">
+          {searchParams.get('mode') === 'buy-now' ? 'Nothing to buy' : 'Your cart is empty'}
+        </h1>
         <p className="text-sm text-stone-500">Add some items before checking out.</p>
         <motion.button
           whileHover={{ scale: 1.03 }}
@@ -513,6 +586,14 @@ function CheckoutPage() {
       <motion.div variants={fadeUp} className="space-y-1">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand-700">Secure Checkout</p>
         <h1 className="text-3xl font-semibold text-brand-900 sm:text-4xl">Complete Your Order</h1>
+        {isBuyNow ? (
+          <p className="text-sm text-stone-600">
+            Buying <strong>{buyNowItem.name}</strong> only — your cart is unchanged.{' '}
+            <Link to="/checkout" className="font-semibold text-brand-700 underline" onClick={clearBuyNow}>
+              Checkout my cart instead
+            </Link>
+          </p>
+        ) : null}
       </motion.div>
 
       {formError && (

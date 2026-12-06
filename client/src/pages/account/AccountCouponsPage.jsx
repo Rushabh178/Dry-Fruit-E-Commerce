@@ -61,7 +61,12 @@ function AccountCouponsPage() {
               <p className="mt-1 text-xs text-stone-500">
                 Expires {new Date(coupon.expiryDate).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
               </p>
-              <p className="mt-1 text-xs text-stone-500">Remaining uses: {coupon.remainingUses}</p>
+              <p className="mt-1 text-xs text-stone-500">
+                {coupon.remainingUses === null || coupon.remainingUses === undefined
+                  ? 'Open to everyone until it expires'
+                  : `Only ${coupon.remainingUses} left — first come, first served`}
+                {coupon.perUserLimit > 1 ? ` · you can use it ${coupon.myRemainingUses ?? coupon.perUserLimit} more time(s)` : ''}
+              </p>
 
               <div className="mt-4 flex flex-wrap gap-2">
                 <button
