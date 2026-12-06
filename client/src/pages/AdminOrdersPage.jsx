@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useLiveVersion } from '../components/live/Live.jsx';
 import { getAdminRole } from '../services/admin/adminSession.js';
-import { listAdminOrders, updateOrderStatus } from '../services/orders/ordersApi.js';
+import usePermissions from '../hooks/usePermissions.js';
+import { decideRefund, listAdminOrders, updateOrderStatus } from '../services/orders/ordersApi.js';
 import { assignOrderDelivery, broadcastOrderDelivery, listDeliveryAgents } from '../services/staff/staffApi.js';
 
 const ORDER_STATUSES = [
@@ -99,7 +100,110 @@ function PaymentStatusBadge({ payment }) {
   );
 }
 
+const CANCELLED_BY = {
+  customer: 'the customer',
+  admin: 'the store',
+  delivery: 'the delivery person',
+  system: 'the system (payment not completed)'
+};
+
+const REFUND_LABELS = {
+  none: 'No refund',
+  requested: 'Refund pending',
+  processing: 'Refund in progress…',
+  processed: 'Refunded',
+  rejected: 'Refund rejected'
+};
+
+/** Why an order was cancelled + the refund decision (process in full / partly, or reject). */
+function CancellationPanel({ order, canRefund, onChanged }) {
+  const payment = order.payment;
+  const refundStatus = payment?.refundStatus || 'none';
+  const paid = payment?.status === 'captured';
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function decide(action) {
+    let reason;
+    if (action === 'reject') {
+      reason = window.prompt('Reason for rejecting this refund (kept on record):');
+      if (reason === null) return;
+    } else {
+      const value = amount === '' ? payment.refundAmount || payment.amount : Number(amount);
+      if (!window.confirm(`Send a refund of ₹${Number(value).toLocaleString('en-IN')} to the customer's original payment method?`)) return;
+    }
+    setBusy(true);
+    try {
+      await decideRefund(payment._id, { action, amount: action === 'process' && amount !== '' ? Number(amount) : undefined, reason });
+      toast.success(action === 'process' ? 'Refund sent.' : 'Refund rejected.');
+      onChanged();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Could not complete the refund action.');
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="sm:col-span-2 lg:col-span-3 rounded-2xl border border-rose-200 bg-rose-50/70 p-4">
+      <p className="text-xs font-semibold uppercase tracking-wide text-rose-800">Cancelled</p>
+      <p className="mt-1 text-sm text-rose-900">
+        By {CANCELLED_BY[order.cancellation?.by] || 'the store'}
+        {order.cancellation?.reason ? ` — ${order.cancellation.reason}` : ''}
+        {order.cancellation?.note ? ` (“${order.cancellation.note}”)` : ''}
+        {order.cancellation?.at ? ` · ${new Date(order.cancellation.at).toLocaleString('en-IN')}` : ''}
+      </p>
+      {paid ? (
+        <div className="mt-3 space-y-2 text-sm">
+          <p className="font-semibold text-brand-900">
+            {REFUND_LABELS[refundStatus] || refundStatus}
+            {refundStatus === 'processed' ? ` · ₹${Number(payment.refundAmount || 0).toLocaleString('en-IN')}` : ''}
+          </p>
+          {payment.refundError ? <p className="text-xs text-red-700">Last attempt failed: {payment.refundError}</p> : null}
+          {refundStatus === 'requested' && canRefund ? (
+            <div className="flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+              <input
+                type="number"
+                min={1}
+                max={payment.amount}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder={`Amount (max ₹${payment.amount})`}
+                className="h-9 w-44 rounded-xl border border-brand-200 bg-white px-3 text-sm"
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => decide('process')}
+                className="rounded-full bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+              >
+                {busy ? 'Working…' : `Refund ₹${Number(amount === '' ? payment.refundAmount || payment.amount : amount).toLocaleString('en-IN')}`}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => decide('reject')}
+                className="rounded-full border border-rose-300 bg-white px-4 py-1.5 text-xs font-semibold text-rose-700 disabled:opacity-60"
+              >
+                Reject
+              </button>
+            </div>
+          ) : null}
+          {refundStatus === 'requested' && !canRefund ? (
+            <p className="text-xs text-stone-500">A refund is waiting. Someone with the “Process refunds” permission needs to approve it.</p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-stone-600">No payment was taken for this order, so nothing to refund.</p>
+      )}
+    </div>
+  );
+}
+
 function AdminOrdersPage() {
+  const { can } = usePermissions();
+  const canRefund = can('payments.refund');
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState('');
@@ -162,8 +266,25 @@ function AdminOrdersPage() {
     return map;
   }, [orders]);
 
+  function reloadOrders() {
+    listAdminOrders()
+      .then((data) => setOrders(Array.isArray(data) ? data : []))
+      .catch(() => null);
+  }
+
   async function handleStatusChange(orderId, nextStatus) {
     const order = orders.find((o) => o._id === orderId);
+    let extra = {};
+    if (nextStatus === 'Cancelled' && order) {
+      const paid = order.payment?.status === 'captured';
+      const reason = window.prompt(
+        paid
+          ? 'Cancelling returns the stock and automatically refunds the customer in full.\n\nReason (shown to the customer):'
+          : 'Reason for cancelling (shown to the customer):'
+      );
+      if (reason === null) return;
+      extra = { reason: reason.trim() || 'Cancelled by the store' };
+    }
     // Shipping needs someone to carry it: ask who (or offer it to everyone).
     if (['Shipped', 'Out for Delivery'].includes(nextStatus) && order && !order.assignedTo) {
       setPickedAgent('');
@@ -172,11 +293,12 @@ function AdminOrdersPage() {
     }
     setUpdatingId(orderId);
     try {
-      const updated = await updateOrderStatus(orderId, nextStatus);
+      const updated = await updateOrderStatus(orderId, nextStatus, extra);
       setOrders((prev) =>
         prev.map((o) => (o._id === orderId ? { ...o, ...updated, payment: o.payment } : o))
       );
-      toast.success(`Status → ${nextStatus}`);
+      if (nextStatus === 'Cancelled') reloadOrders(); // pick up the refund result
+      toast.success(nextStatus === 'Cancelled' ? 'Order cancelled and stock returned.' : `Status → ${nextStatus}`);
     } catch (error) {
       toast.error(error?.response?.data?.message || 'Unable to update status.');
     } finally {
@@ -492,6 +614,9 @@ function AdminOrdersPage() {
                         <tr>
                           <td colSpan={9} className="bg-brand-50/30 px-6 py-5">
                             <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                              {order.orderStatus === 'Cancelled' ? (
+                                <CancellationPanel order={order} canRefund={canRefund} onChanged={reloadOrders} />
+                              ) : null}
                               {/* Shipping */}
                               <div>
                                 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-brand-600">

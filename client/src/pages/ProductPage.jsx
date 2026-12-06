@@ -9,6 +9,7 @@ import { useWishlist } from '../contexts/WishlistContext.jsx';
 import { getProduct } from '../services/products/productsApi.js';
 import { getHomepageSettings } from '../services/site/siteApi.js';
 import { getProductReviews, submitProductReview } from '../services/orders/ordersApi.js';
+import { scarcityMessage } from '../utils/scarcity.js';
 
 const DEFAULT_BENEFITS = [
   'Naturally rich in nutrients and clean energy',
@@ -316,9 +317,13 @@ function ProductPage() {
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand-700">{product.category || 'Premium Collection'}</p>
           <p className="text-sm leading-relaxed text-stone-700">{product.description || 'Premium quality product with trusted freshness.'}</p>
 
-          <div className="rounded-2xl border border-brand-100 bg-brand-50/60 px-4 py-3 text-sm text-stone-700">
-            Stock: <span className="font-semibold text-brand-900">{activeStock > 0 ? `${activeStock} available` : 'Out of stock'}</span>
-          </div>
+          {activeStock < 1 ? (
+            <div className="rounded-2xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">Out of stock</div>
+          ) : scarcityMessage(product, activeStock) ? (
+            <div className="rounded-2xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
+              {scarcityMessage(product, activeStock)}
+            </div>
+          ) : null}
 
           <div className="space-y-2">
             <p className="text-sm font-semibold text-brand-900">Weight</p>

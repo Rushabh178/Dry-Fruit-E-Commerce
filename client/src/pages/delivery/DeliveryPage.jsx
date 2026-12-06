@@ -6,7 +6,7 @@ import useLive from '../../hooks/useLive.js';
 import usePermissions from '../../hooks/usePermissions.js';
 import useStaffNotifications from '../../hooks/useStaffNotifications.js';
 import { clearAdminSession } from '../../services/admin/adminSession.js';
-import { acceptDeliveryOffer, completeDelivery, listMyDeliveryTasks, listOpenDeliveryOffers, startDelivery } from '../../services/staff/staffApi.js';
+import { acceptDeliveryOffer, cancelDelivery, completeDelivery, listMyDeliveryTasks, listOpenDeliveryOffers, startDelivery } from '../../services/staff/staffApi.js';
 
 function mapsUrl(address) {
   const query = [address?.street, address?.landmark, address?.city, address?.state, address?.pincode]
@@ -127,6 +127,85 @@ function CompleteDeliveryModal({ task, onClose, onDone }) {
   );
 }
 
+const NOT_DELIVERED_REASONS = [
+  { value: 'customer_unavailable', label: 'Customer not available at the address' },
+  { value: 'wrong_address', label: 'Wrong or incomplete address' },
+  { value: 'customer_refused', label: 'Customer refused to accept the order' },
+  { value: 'unreachable', label: 'Customer not reachable by phone' },
+  { value: 'other', label: 'Other (describe below)' }
+];
+
+function CancelDeliveryModal({ task, onClose, onDone }) {
+  const [reason, setReason] = useState('customer_unavailable');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (reason === 'other' && !note.trim()) {
+      toast.error('Please describe the reason.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await cancelDelivery(task._id, { reason, note: note.trim() });
+      toast.success('Marked as not delivered. The store will review it.');
+      onDone();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Could not cancel this delivery.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" role="dialog" aria-modal="true">
+      <form onSubmit={submit} className="max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-[24px] bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-premium sm:rounded-[24px] sm:p-5">
+        <div>
+          <h3 className="text-xl font-semibold text-rose-800">Could not deliver</h3>
+          <p className="text-sm text-stone-600">
+            #{String(task._id).slice(-8).toUpperCase()} · {task.shippingAddress?.fullName}
+          </p>
+        </div>
+        <label className="block space-y-1 text-sm font-medium text-stone-700">
+          <span>Reason</span>
+          <select
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="h-12 w-full rounded-2xl border border-brand-200 bg-white px-3 text-sm"
+          >
+            {NOT_DELIVERED_REASONS.map((r) => (
+              <option key={r.value} value={r.value}>{r.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block space-y-1 text-sm font-medium text-stone-700">
+          <span>Details {reason === 'other' ? '(required)' : '(optional)'}</span>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={300}
+            rows={3}
+            placeholder="e.g. Called 3 times, gate was locked"
+            className="w-full rounded-2xl border border-brand-200 px-3 py-2 text-sm"
+          />
+        </label>
+        <p className="rounded-2xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          This cancels the order. Bring the items back — they go back into stock. The store decides about the customer's refund.
+        </p>
+        <div className="flex gap-3">
+          <button type="button" onClick={onClose} disabled={saving} className="min-h-12 flex-1 rounded-full border border-stone-200 px-4 py-2.5 text-sm font-semibold text-stone-600">
+            Back
+          </button>
+          <button type="submit" disabled={saving} className="min-h-12 flex-1 rounded-full bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
+            {saving ? 'Saving…' : 'Cancel delivery'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function OfferCard({ offer, onAccept, busy, now }) {
   const address = offer.shippingAddress || {};
   const left = new Date(offer.dispatchExpiresAt).getTime() - now;
@@ -162,10 +241,11 @@ function OfferCard({ offer, onAccept, busy, now }) {
   );
 }
 
-function TaskCard({ task, onStart, onComplete, busy }) {
+function TaskCard({ task, onStart, onComplete, onCancel, busy }) {
   const address = task.shippingAddress || {};
   const isOut = task.orderStatus === 'Out for Delivery';
   const isDone = task.orderStatus === 'Delivered';
+  const isCancelled = task.orderStatus === 'Cancelled';
 
   return (
     <article className="rounded-[20px] border border-brand-100 bg-white p-3.5 shadow-premium sm:p-4">
@@ -178,10 +258,10 @@ function TaskCard({ task, onStart, onComplete, busy }) {
         </div>
         <span
           className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-            isDone ? 'bg-green-100 text-green-700' : isOut ? 'bg-orange-100 text-orange-700' : 'bg-amber-100 text-amber-700'
+            isCancelled ? 'bg-rose-100 text-rose-700' : isDone ? 'bg-green-100 text-green-700' : isOut ? 'bg-orange-100 text-orange-700' : 'bg-amber-100 text-amber-700'
           }`}
         >
-          {isDone ? 'Delivered' : isOut ? 'Out for delivery' : 'Ready to pick up'}
+          {isCancelled ? 'Not delivered' : isDone ? 'Delivered' : isOut ? 'Out for delivery' : 'Ready to pick up'}
         </span>
       </div>
 
@@ -204,8 +284,15 @@ function TaskCard({ task, onStart, onComplete, busy }) {
         ))}
       </ul>
 
-      {!isDone ? (
-        <div className="mt-4">
+      {isCancelled ? (
+        <p className="mt-3 rounded-2xl bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          {task.cancellation?.reason || 'Cancelled'}
+          {task.cancellation?.note ? ` — ${task.cancellation.note}` : ''}
+        </p>
+      ) : null}
+
+      {!isDone && !isCancelled ? (
+        <div className="mt-4 space-y-2">
           {isOut ? (
             <button
               type="button"
@@ -224,6 +311,13 @@ function TaskCard({ task, onStart, onComplete, busy }) {
               {busy ? 'Starting…' : 'Picked up — start delivery'}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => onCancel(task)}
+            className="min-h-11 w-full rounded-full border border-rose-200 bg-white px-4 py-2.5 text-sm font-semibold text-rose-700 hover:bg-rose-50"
+          >
+            Can't deliver — cancel with reason
+          </button>
         </div>
       ) : null}
     </article>
@@ -242,6 +336,7 @@ export default function DeliveryPage() {
   const [tab, setTab] = useState('active');
   const [busyId, setBusyId] = useState('');
   const [completing, setCompleting] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
   const [offers, setOffers] = useState([]);
   const [now, setNow] = useState(Date.now());
 
@@ -402,10 +497,23 @@ export default function DeliveryPage() {
               busy={busyId === task._id}
               onStart={handleStart}
               onComplete={(t) => (canComplete ? setCompleting(t) : toast.error('Your group is not allowed to complete deliveries.'))}
+              onCancel={(t) => (canComplete ? setCancelling(t) : toast.error('Your group is not allowed to cancel deliveries.'))}
             />
           ))
         )}
       </main>
+
+      {cancelling ? (
+        <CancelDeliveryModal
+          task={cancelling}
+          onClose={() => setCancelling(null)}
+          onDone={() => {
+            setCancelling(null);
+            load();
+            refresh();
+          }}
+        />
+      ) : null}
 
       {completing ? (
         <CompleteDeliveryModal

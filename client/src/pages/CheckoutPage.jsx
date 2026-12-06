@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import RefundPolicyNote from '../components/policy/RefundPolicyNote.jsx';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -894,6 +895,8 @@ function CheckoutPage() {
               Add ₹{(Number(deliveryFeeRules.freeDeliveryThreshold || 0) - subtotal).toLocaleString('en-IN')} more for free delivery
             </p>
           )}
+
+          <RefundPolicyNote />
 
           {/* Pay button */}
           <motion.button

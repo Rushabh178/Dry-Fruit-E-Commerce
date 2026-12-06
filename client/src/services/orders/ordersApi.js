@@ -24,10 +24,18 @@ export async function listAdminOrders() {
   return response.data?.data || [];
 }
 
-export async function updateOrderStatus(orderId, orderStatus) {
+/** Admin decision on a refund request: { action: 'process' | 'reject', amount?, reason? } */
+export async function decideRefund(paymentId, payload) {
+  const response = await adminOrdersClient.patch(`/admin/payments/${paymentId}/refund`, payload, {
+    headers: getAdminAuthHeaders()
+  });
+  return response.data?.data;
+}
+
+export async function updateOrderStatus(orderId, orderStatus, extra = {}) {
   const response = await adminOrdersClient.patch(
     `/orders/${orderId}/status`,
-    { orderStatus },
+    { orderStatus, ...extra },
     { headers: getAdminAuthHeaders() }
   );
   return response.data?.data;
@@ -39,8 +47,22 @@ export async function getOrderTracking(orderId) {
   return response.data?.data;
 }
 
-export async function cancelOrder(orderId) {
-  const response = await httpClient.post(`/orders/${orderId}/cancel`);
+/** Saves the customer's tax invoice for a paid order. */
+export async function downloadOrderInvoice(orderId) {
+  const response = await httpClient.get(`/orders/${orderId}/invoice`, { responseType: 'blob' });
+  const name = /filename="([^"]+)"/.exec(response.headers?.['content-disposition'] || '')?.[1] || 'invoice.pdf';
+  const url = URL.createObjectURL(response.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+export async function cancelOrder(orderId, { reason = '', note = '' } = {}) {
+  const response = await httpClient.post(`/orders/${orderId}/cancel`, { reason, note });
   return response.data?.data;
 }
 

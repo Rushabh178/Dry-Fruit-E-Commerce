@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
 import env from '../../config/env.js';
 import { sendOrderConfirmationEmail } from '../../utils/emailService.js';
-import { buildInvoiceFileName, generateInvoicePdf } from '../../utils/invoiceService.js';
+import invoiceService from '../accounting/invoices.service.js';
 import couponsService from '../coupons/coupons.service.js';
 import Order from '../orders/orders.model.js';
 import Product from '../products/products.model.js';
@@ -152,6 +152,7 @@ async function expireOrderReservation(orderDoc) {
   orderDoc.paymentPending = false;
   orderDoc.stockReservedUntil = null;
   orderDoc.orderStatus = 'Cancelled';
+  orderDoc.cancellation = { by: 'system', reason: 'Payment was not completed in time', note: '', at: new Date(), actorId: null };
   appendTrackingIfMissing(orderDoc, 'Cancelled');
   await orderDoc.save();
 }
@@ -486,29 +487,22 @@ const paymentsService = {
 
     try {
       const owner = await User.findById(orderDoc.userId).select('name email').lean();
-      const productRows = await Product.find({
-        _id: { $in: orderDoc.items.map((item) => item.productId) }
-      }).select('_id name').lean();
-      const productNames = new Map(productRows.map((row) => [String(row._id), row.name]));
 
-      const invoiceBuffer = await generateInvoicePdf({
-        order: {
-          ...orderDoc.toObject(),
-          items: (orderDoc.items || []).map((item) => ({
-            ...(item.toObject?.() || item),
-            name: productNames.get(String(item.productId)) || `Product ${String(item.productId)}`
-          }))
-        },
-        payment: paymentRecord.toObject(),
-        user: owner
-      });
+      // The tax invoice is issued and stored now, in payment order. If it cannot be issued yet (for example the
+      // business details are incomplete) the confirmation still goes out, and finance can issue it later.
+      let invoiceFile = null;
+      try {
+        invoiceFile = await invoiceService.readInvoiceFile(await invoiceService.issueInvoice(orderDoc._id));
+      } catch (invoiceError) {
+        console.error('Invoice not issued at payment time:', invoiceError?.message);
+      }
 
       await sendOrderConfirmationEmail({
         to: owner?.email,
         customerName: owner?.name,
         order: orderDoc,
-        invoiceBuffer,
-        invoiceFileName: buildInvoiceFileName(orderDoc)
+        invoiceBuffer: invoiceFile?.buffer,
+        invoiceFileName: invoiceFile?.fileName
       });
     } catch (_error) {
       // Do not roll back successful payment capture on notification failure.
@@ -576,6 +570,16 @@ const paymentsService = {
 
     if (payment.status !== 'captured') {
       throw buildError('Refund can only be requested for paid orders.', 409);
+    }
+
+    // Store policy: no refund or exchange on a placed order. The only refunds are for cancelled orders
+    // (cancel before packing, or a failed delivery), and those are created automatically.
+    const order = await Order.findById(orderId).select('orderStatus');
+    if (!order || order.orderStatus !== 'Cancelled') {
+      throw buildError(
+        'Refunds are not available for placed orders — there is no refund or exchange once an order is packed or delivered. You can cancel an order for a full refund until packing starts.',
+        409
+      );
     }
 
     if (['requested', 'processed'].includes(payment.refundStatus || 'none')) {

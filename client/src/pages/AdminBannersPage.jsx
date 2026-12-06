@@ -3,13 +3,14 @@ import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useLiveVersion } from '../components/live/Live.jsx';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
+import BannerDestinationPicker from '../components/admin/BannerDestinationPicker.jsx';
 import { addBanner, deleteBanner, listBanners, updateBanner } from '../services/site/siteApi.js';
 
 const INITIAL_FORM = {
   title: '',
   subtitle: '',
   ctaText: 'Shop Now',
-  ctaLink: '/shop',
+  ctaLink: '/products',
   isActive: true,
   startDate: '',
   endDate: ''
@@ -183,12 +184,10 @@ function AdminBannersPage() {
               />
             </label>
             <label className="space-y-1 text-sm font-medium text-stone-700">
-              <span>CTA Link</span>
-              <input
-                type="text"
+              <span>Button goes to</span>
+              <BannerDestinationPicker
                 value={form.ctaLink}
-                onChange={(event) => setForm((current) => ({ ...current, ctaLink: event.target.value }))}
-                className="h-10 w-full rounded-xl border border-brand-200 bg-brand-50/80 px-3 text-sm"
+                onChange={(link) => setForm((current) => ({ ...current, ctaLink: link }))}
               />
             </label>
           </div>

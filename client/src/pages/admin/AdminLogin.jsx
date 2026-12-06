@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { loginAdmin } from '../../services/admin/adminDashboardApi.js';
 import { ROLE_HOME } from '../../services/admin/adminSession.js';
+import PasswordInput from '../../components/ui/PasswordInput';
 
 const initialForm = {
 	email: '',
@@ -133,10 +134,9 @@ function AdminLogin() {
 						<label htmlFor="admin-password" className="text-sm font-semibold text-brand-900">
 							Password
 						</label>
-						<input
+						<PasswordInput
 							id="admin-password"
 							name="password"
-							type="password"
 							autoComplete="current-password"
 							value={form.password}
 							onChange={handleChange}

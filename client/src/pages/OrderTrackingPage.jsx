@@ -3,7 +3,8 @@ import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useCart } from '../contexts/CartContext.jsx';
-import { cancelOrder, getOrderTracking } from '../services/orders/ordersApi.js';
+import { cancelOrder, downloadOrderInvoice, getOrderTracking } from '../services/orders/ordersApi.js';
+import RefundPolicyNote, { CANCEL_REASONS } from '../components/policy/RefundPolicyNote.jsx';
 
 function toneByState(state) {
   if (state === 'done') return 'border-emerald-300 bg-emerald-500 text-emerald-500';
@@ -38,6 +39,9 @@ function OrderTrackingPage() {
   const [tracking, setTracking] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [showCancel, setShowCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState('changed_mind');
+  const [cancelNote, setCancelNote] = useState('');
 
   const expectedDeliveryText = useMemo(() => {
     if (!tracking?.expectedDeliveryDate) {
@@ -100,9 +104,16 @@ function OrderTrackingPage() {
   const handleCancelOrder = async () => {
     setIsCancelling(true);
     try {
-      const updatedTracking = await cancelOrder(orderId);
+      const updatedTracking = await cancelOrder(orderId, { reason: cancelReason, note: cancelNote });
       setTracking(updatedTracking);
-      toast.success('Order cancelled successfully.');
+      setShowCancel(false);
+      toast.success(
+        updatedTracking?.refundOutcome === 'processed'
+          ? 'Order cancelled. Your refund has been issued.'
+          : updatedTracking?.refundOutcome === 'pending'
+            ? 'Order cancelled. Your refund is being processed.'
+            : 'Order cancelled successfully.'
+      );
     } catch (error) {
       toast.error(error?.response?.data?.message || 'Unable to cancel order.');
     } finally {
@@ -133,6 +144,19 @@ function OrderTrackingPage() {
               {tracking?.paymentStatus || 'Unknown'}
             </span>
           </article>
+
+          {tracking?.refund?.paid && tracking?.orderStatus !== 'Cancelled' ? (
+            <article className="rounded-[24px] border border-brand-100 bg-white p-4 shadow-premium sm:col-span-2">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand-700">Tax Invoice</p>
+              <button
+                type="button"
+                onClick={() => downloadOrderInvoice(orderId).catch((e) => toast.error(e?.response?.status === 409 ? 'Your invoice is not ready yet. Please try again shortly.' : 'Could not download the invoice.'))}
+                className="mt-3 inline-flex h-11 items-center rounded-full border border-brand-300 bg-white px-5 text-sm font-semibold text-brand-800 transition hover:bg-brand-50"
+              >
+                Download invoice (PDF)
+              </button>
+            </article>
+          ) : null}
 
           {!['Delivered', 'Cancelled'].includes(tracking?.orderStatus) ? (
           <article className="rounded-[24px] border border-brand-100 bg-white p-4 shadow-premium sm:col-span-2">
@@ -194,15 +218,95 @@ function OrderTrackingPage() {
           {tracking?.cancelAllowed ? (
             <button
               type="button"
-              onClick={handleCancelOrder}
-              disabled={isCancelling}
+              onClick={() => setShowCancel(true)}
               className="inline-flex min-h-11 items-center justify-center rounded-full border border-rose-200 bg-white px-5 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-70"
             >
-              {isCancelling ? 'Cancelling…' : 'Cancel Order'}
+              Cancel Order
             </button>
           ) : null}
         </div>
       ) : null}
+
+      {!isLoading && tracking?.orderStatus === 'Cancelled' ? (
+        <article className="rounded-[24px] border border-rose-200 bg-rose-50/70 p-5 shadow-premium">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-rose-800">Order cancelled</p>
+          <p className="mt-2 text-sm text-rose-900">
+            {tracking.cancellation?.by === 'delivery'
+              ? 'We could not deliver this order'
+              : tracking.cancellation?.by === 'customer'
+                ? 'You cancelled this order'
+                : tracking.cancellation?.by === 'system'
+                  ? 'This order expired'
+                  : 'The store cancelled this order'}
+            {tracking.cancellation?.reason ? ` — ${tracking.cancellation.reason}` : ''}.
+          </p>
+          {tracking.refund?.paid ? (
+            <p className="mt-2 text-sm font-semibold text-rose-900">
+              {tracking.refund.status === 'processed'
+                ? `Refund of ₹${tracking.refund.amount.toLocaleString('en-IN')} issued to your original payment method (5–7 business days to show up).`
+                : tracking.refund.status === 'rejected'
+                  ? 'The store reviewed this order and did not approve a refund.'
+                  : 'Your refund is being processed. You will receive it on your original payment method.'}
+            </p>
+          ) : null}
+        </article>
+      ) : null}
+
+      {!isLoading && tracking && !['Cancelled', 'Delivered'].includes(tracking.orderStatus) && !tracking.cancelAllowed ? (
+        <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          This order is already being packed or shipped, so it can no longer be cancelled. There is no refund or exchange after packing.
+        </p>
+      ) : null}
+
+      {showCancel ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Cancel order">
+          <div className="w-full max-w-md space-y-4 rounded-3xl bg-white p-5 shadow-xl">
+            <h2 className="text-xl font-semibold text-brand-900">Cancel this order?</h2>
+            <label className="block space-y-1 text-sm font-medium text-stone-700">
+              <span>Why are you cancelling?</span>
+              <select
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="h-11 w-full rounded-2xl border border-brand-200 bg-white px-3 text-sm"
+              >
+                {CANCEL_REASONS.map((r) => (
+                  <option key={r.value} value={r.value}>{r.label}</option>
+                ))}
+              </select>
+            </label>
+            {cancelReason === 'other' ? (
+              <textarea
+                value={cancelNote}
+                onChange={(e) => setCancelNote(e.target.value)}
+                maxLength={300}
+                rows={2}
+                placeholder="Tell us more (optional)"
+                className="w-full rounded-2xl border border-brand-200 px-3 py-2 text-sm"
+              />
+            ) : null}
+            <p className="rounded-2xl bg-brand-50 px-3 py-2 text-xs text-brand-800">
+              {tracking?.paymentStatus === 'Paid'
+                ? `You will get a full refund of ₹${Number(tracking?.financials?.total || 0).toLocaleString('en-IN')} to your original payment method.`
+                : 'No payment has been taken for this order.'}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowCancel(false)} className="rounded-full border border-brand-200 px-4 py-2 text-sm font-semibold text-brand-700">
+                Keep order
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelOrder}
+                disabled={isCancelling}
+                className="rounded-full bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {isCancelling ? 'Cancelling…' : 'Yes, cancel order'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {!isLoading ? <RefundPolicyNote /> : null}
 
       {!isLoading && (tracking?.items || []).length > 0 ? (
         <div className="rounded-[26px] border border-white/80 bg-white/90 p-4 shadow-premium sm:p-6">

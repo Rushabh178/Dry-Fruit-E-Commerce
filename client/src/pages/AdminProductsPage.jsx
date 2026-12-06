@@ -20,6 +20,10 @@ const INITIAL_FORM = {
   rating: '0',
   reviewsCount: '0',
   featured: false,
+  showStock: false,
+  showStockBelow: '10',
+  gstRate: '',
+  hsnCode: '',
   benefits: '',
   storageInstructions: '',
   deliveryInfo: '',
@@ -120,7 +124,7 @@ function AdminProductsPage() {
   }, [liveVersion]);
 
   const setField = (field) => (event) => {
-    const value = field === 'featured' ? event.target.checked : event.target.value;
+    const value = field === 'featured' || field === 'showStock' ? event.target.checked : event.target.value;
     setForm((current) => ({ ...current, [field]: value }));
   };
 
@@ -156,6 +160,10 @@ function AdminProductsPage() {
       rating: String(product.rating ?? 0),
       reviewsCount: String(product.reviewsCount ?? 0),
       featured: Boolean(product.featured),
+      showStock: Boolean(product.showStock),
+      showStockBelow: String(product.showStockBelow ?? 10),
+      gstRate: product.gstRate === null || product.gstRate === undefined ? '' : String(product.gstRate),
+      hsnCode: product.hsnCode || '',
       benefits: (product.benefits || []).join('\n'),
       storageInstructions: (product.storageInstructions || []).join('\n'),
       deliveryInfo: (product.deliveryInfo || []).join('\n'),
@@ -200,6 +208,10 @@ function AdminProductsPage() {
       formData.append('rating', String(form.rating).trim());
       formData.append('reviewsCount', String(form.reviewsCount).trim());
       formData.append('featured', String(Boolean(form.featured)));
+      formData.append('showStock', String(Boolean(form.showStock)));
+      formData.append('showStockBelow', String(Math.max(1, Math.floor(Number(form.showStockBelow)) || 10)));
+      formData.append('gstRate', String(form.gstRate).trim());
+      formData.append('hsnCode', String(form.hsnCode).trim());
       formData.append('benefits', JSON.stringify(linesOf(form.benefits)));
       formData.append('storageInstructions', JSON.stringify(linesOf(form.storageInstructions)));
       formData.append('deliveryInfo', JSON.stringify(linesOf(form.deliveryInfo)));
@@ -487,6 +499,53 @@ function AdminProductsPage() {
             />
             Featured product
           </label>
+
+          <div className="rounded-2xl border border-brand-100 bg-brand-50/50 p-3">
+            <label className="inline-flex items-center gap-2 text-sm font-medium text-stone-700">
+              <input
+                type="checkbox"
+                checked={Boolean(form.showStock)}
+                onChange={setField('showStock')}
+                className="h-4 w-4 accent-brand-700"
+              />
+              Show "Only N left" to customers (creates scarcity)
+            </label>
+            <p className="mt-1 text-xs text-stone-500">
+              Off by default: customers never see stock numbers, only "Sold out" when it reaches 0.
+            </p>
+            {form.showStock ? (
+              <label className="mt-2 flex items-center gap-2 text-sm text-stone-700">
+                <span>Start showing when stock is</span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={form.showStockBelow}
+                  onChange={setField('showStockBelow')}
+                  className="h-9 w-20 rounded-xl border border-brand-200 bg-white px-2 text-sm outline-none"
+                />
+                <span>or fewer</span>
+              </label>
+            ) : null}
+          </div>
+
+          <div className="rounded-2xl border border-brand-100 bg-brand-50/50 p-3">
+            <p className="text-sm font-medium text-stone-700">Tax (for customer invoices)</p>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm text-stone-700">
+                <span className="mb-1 block">GST rate</span>
+                <select value={form.gstRate} onChange={setField('gstRate')} className="h-10 w-full rounded-xl border border-brand-200 bg-white px-2 text-sm outline-none">
+                  <option value="">Use the store default</option>
+                  {[0, 0.25, 3, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
+                </select>
+              </label>
+              <label className="block text-sm text-stone-700">
+                <span className="mb-1 block">HSN code</span>
+                <input inputMode="numeric" maxLength={8} value={form.hsnCode} onChange={setField('hsnCode')} placeholder="e.g. 080212" className="h-10 w-full rounded-xl border border-brand-200 bg-white px-3 text-sm outline-none" />
+              </label>
+            </div>
+            <p className="mt-1 text-xs text-stone-500">Prices are treated as GST-inclusive. The store default and your GSTIN are in Finance → Business settings.</p>
+          </div>
 
           {/* Weight Variants */}
           <div className="space-y-2">

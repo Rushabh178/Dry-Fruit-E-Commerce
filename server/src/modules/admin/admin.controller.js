@@ -1,6 +1,7 @@
 import { createApiResponse } from '../../utils/apiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import adminService from './admin.service.js';
+import financeService from './finance.service.js';
 
 export const getAdminStatus = asyncHandler(async (_req, res) => {
   return res.status(200).json(createApiResponse({ message: 'Admin module initialized (MVC).' }));
@@ -43,8 +44,25 @@ export const exportSalesReport = asyncHandler(async (req, res) => {
   return res.status(200).send(data.content);
 });
 
+export const getFinanceSummary = asyncHandler(async (_req, res) => {
+  const data = await financeService.summary();
+  return res.status(200).json(createApiResponse({ message: 'Finance summary fetched successfully.', data }));
+});
+
+export const listFinanceRefunds = asyncHandler(async (req, res) => {
+  const data = await financeService.listRefunds(req.query);
+  return res.status(200).json(createApiResponse({ message: 'Refunds fetched successfully.', data }));
+});
+
+export const exportFinanceRefunds = asyncHandler(async (req, res) => {
+  const data = await financeService.exportCsv(req.query);
+  res.setHeader('Content-Type', data.mimeType);
+  res.setHeader('Content-Disposition', `attachment; filename="${data.fileName}"`);
+  return res.status(200).send(data.content);
+});
+
 export const processRefund = asyncHandler(async (req, res) => {
-  const data = await adminService.processRefund(req.params.paymentId, req.body);
+  const data = await adminService.processRefund(req.params.paymentId, req.body, req.user);
   return res.status(200).json(createApiResponse({ message: 'Refund action processed successfully.', data }));
 });
 

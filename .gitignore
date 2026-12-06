@@ -9,3 +9,9 @@ coverage
 
 # local uploads (delivery proof photos)
 server/uploads
+
+# private finance documents (POs, vouchers, receipts) when S3 is not used
+server/private
+
+__pycache__/
+*.pyc

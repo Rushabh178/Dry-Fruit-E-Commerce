@@ -17,7 +17,8 @@ IAM → Roles → Create role → **EC2** → create this inline policy → name
 ```json
 { "Version": "2012-10-17", "Statement": [
   { "Effect": "Allow", "Action": ["s3:PutObject","s3:DeleteObject"], "Resource": "arn:aws:s3:::YOUR_BUCKET/s3/*" },
-  { "Effect": "Allow", "Action": ["s3:PutObject"], "Resource": "arn:aws:s3:::YOUR_BUCKET/backups/*" } ] }
+  { "Effect": "Allow", "Action": ["s3:PutObject"], "Resource": "arn:aws:s3:::YOUR_BUCKET/backups/*" },
+  { "Effect": "Allow", "Action": ["s3:PutObject","s3:GetObject"], "Resource": "arn:aws:s3:::YOUR_BUCKET/finance-documents/*" } ] }
 ```
 
 ## 3. EC2 instance

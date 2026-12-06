@@ -15,13 +15,19 @@ const paymentSchema = new mongoose.Schema(
     reservationExpiresAt: { type: Date, default: null },
     refundStatus: {
       type: String,
-      enum: ['none', 'requested', 'processed', 'rejected'],
+      // requested → (processing) → processed | rejected. "processing" means a refund call to Razorpay is in flight.
+      enum: ['none', 'requested', 'processing', 'processed', 'rejected'],
       default: 'none'
     },
     refundAmount: { type: Number, default: 0, min: 0 },
     refundReason: { type: String, default: '', trim: true },
     refundRequestedAt: { type: Date, default: null },
-    refundProcessedAt: { type: Date, default: null }
+    refundProcessedAt: { type: Date, default: null },
+    // Who/why: customer cancel, delivery failure, admin cancel…
+    refundSource: { type: String, enum: ['', 'customer', 'delivery', 'admin', 'system'], default: '' },
+    razorpayRefundId: { type: String, default: '', trim: true },
+    refundError: { type: String, default: '' },
+    refundDecidedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
   },
   { timestamps: true }
 );

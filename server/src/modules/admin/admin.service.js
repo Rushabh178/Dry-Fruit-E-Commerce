@@ -6,6 +6,7 @@ import Product from '../products/products.model.js';
 import User from '../users/users.model.js';
 import PermissionGroup from '../access/access.model.js';
 import { roleForPermissions } from '../access/access.service.js';
+import refundsService from '../payments/refunds.service.js';
 
 // Same cut-off the Inventory page uses for "Low stock".
 const LOW_STOCK_THRESHOLD = 10;
@@ -338,47 +339,30 @@ const adminService = {
     };
   },
 
-  async processRefund(paymentId, payload = {}) {
-    if (!mongoose.Types.ObjectId.isValid(String(paymentId || ''))) {
-      const error = new Error('Invalid paymentId.');
-      error.statusCode = 400;
-      throw error;
-    }
+  /**
+   * Admin decision on a refund request.
+   *  process → sends the money back through Razorpay (optionally a smaller `amount` for a partial refund)
+   *  reject  → declines it (reason is kept)
+   */
+  async processRefund(paymentId, payload = {}, actor = {}) {
+    const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+    if (!mongoose.Types.ObjectId.isValid(String(paymentId || ''))) throw bad('Invalid paymentId.');
 
     const action = String(payload.action || '').trim().toLowerCase();
-    if (!['process', 'reject'].includes(action)) {
-      const error = new Error('action must be one of: process, reject.');
-      error.statusCode = 400;
-      throw error;
-    }
+    if (!['process', 'reject'].includes(action)) throw bad('action must be one of: process, reject.');
 
-    const payment = await Payment.findById(paymentId);
-    if (!payment) {
-      const error = new Error('Payment not found.');
-      error.statusCode = 404;
-      throw error;
-    }
-
-    if (payment.refundStatus !== 'requested') {
-      const error = new Error('Refund is not in requested state.');
-      error.statusCode = 409;
-      throw error;
-    }
-
-    payment.refundStatus = action === 'process' ? 'processed' : 'rejected';
-    payment.refundProcessedAt = new Date();
-
-    if (payload.reason !== undefined) {
-      payment.refundReason = String(payload.reason || '').trim();
-    }
-
-    await payment.save();
+    const payment =
+      action === 'process'
+        ? await refundsService.issue(paymentId, { amount: payload.amount, actorId: actor?.userId })
+        : await refundsService.reject(paymentId, { reason: payload.reason, actorId: actor?.userId });
 
     return {
       paymentId: String(payment._id),
       refundStatus: payment.refundStatus,
+      refundAmount: payment.refundAmount,
       refundProcessedAt: payment.refundProcessedAt,
-      refundReason: payment.refundReason || ''
+      refundReason: payment.refundReason || '',
+      razorpayRefundId: payment.razorpayRefundId || ''
     };
   },
 

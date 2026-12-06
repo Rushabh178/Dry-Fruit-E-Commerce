@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
+import PasswordInput from '../../components/ui/PasswordInput';
 
 const initialValues = {
 	fullName: '',
@@ -182,10 +183,9 @@ function RegisterPage() {
 						<label htmlFor="password" className="text-sm font-semibold text-brand-900">
 							Password
 						</label>
-						<input
+						<PasswordInput
 							id="password"
 							name="password"
-							type="password"
 							autoComplete="new-password"
 							value={values.password}
 							onChange={handleChange}
@@ -217,10 +217,9 @@ function RegisterPage() {
 						<label htmlFor="confirmPassword" className="text-sm font-semibold text-brand-900">
 							Confirm Password
 						</label>
-						<input
+						<PasswordInput
 							id="confirmPassword"
 							name="confirmPassword"
-							type="password"
 							autoComplete="new-password"
 							value={values.confirmPassword}
 							onChange={handleChange}

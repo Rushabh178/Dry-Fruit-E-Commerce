@@ -64,12 +64,26 @@ export const PERMISSION_SECTIONS = [
     ]
   },
   {
-    key: 'payments',
-    label: 'Payments',
-    description: 'Payments and refunds',
+    key: 'finance',
+    label: 'Finance',
+    description: 'Payments, cancelled orders and refunds',
     permissions: [
-      { key: 'payments.view', label: 'View payment reconciliation' },
-      { key: 'payments.refund', label: 'Process refunds' }
+      { key: 'finance.view', label: 'Open the Finance page (payments, cancelled orders, refund status, CSV export)' },
+      { key: 'payments.view', label: 'View payment reconciliation on the dashboard' },
+      { key: 'payments.refund', label: 'Approve, partly approve, reject or retry refunds' }
+    ]
+  },
+  {
+    key: 'accounting',
+    label: 'Accounting',
+    description: 'General ledger, purchase orders, vendor bills and financial reports',
+    permissions: [
+      { key: 'accounting.view', label: 'View the ledger, journal, purchase orders, bills and finance documents' },
+      { key: 'accounting.reports', label: 'Run, print and export financial reports (trial balance, balance sheet, profit & loss; cash or accrual)' },
+      { key: 'accounting.settings', label: 'Business & legal settings: GSTIN, FSSAI and other licences, GST rates, company details, logo, invoice wording' },
+      { key: 'accounting.purchases', label: 'Create purchase orders and vendor bills, record payments, upload receipts' },
+      { key: 'accounting.journal', label: 'Post and reverse journal entries, manage the chart of accounts, re-post missing entries' },
+      { key: 'accounting.payroll', label: 'Staff and payroll: employees, salaries, payslips, paying salaries and staff deductions (private — salary figures)' }
     ]
   },
   {
@@ -88,7 +102,7 @@ export const PERMISSION_SECTIONS = [
     permissions: [
       { key: 'delivery.view', label: 'See assigned deliveries' },
       { key: 'delivery.accept', label: 'Accept open delivery offers' },
-      { key: 'delivery.complete', label: 'Start & complete deliveries (OTP + photo)' }
+      { key: 'delivery.complete', label: 'Start, complete (OTP + photo) or report failed deliveries' }
     ]
   },
   {
@@ -150,6 +164,17 @@ export function sanitizePermissions(list) {
 
 // Groups created automatically (can be edited, not deleted).
 export const SYSTEM_GROUPS = [
+  {
+    key: 'finance_admin',
+    name: 'Finance Admin',
+    description: 'Sees payments and cancelled orders, and decides refunds. Cannot change products, stock or staff.',
+    permissions: [
+      'dashboard.view', 'reports.export',
+      'orders.view',
+      'finance.view', 'payments.view', 'payments.refund',
+      'accounting.view', 'accounting.reports', 'accounting.settings', 'accounting.purchases', 'accounting.journal', 'accounting.payroll'
+    ]
+  },
   {
     key: 'inventory_manager',
     name: 'Inventory Manager',

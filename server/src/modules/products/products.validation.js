@@ -73,6 +73,26 @@ function validatePayload(payload, { partial = false, hasImageFile = false } = {}
     }
   }
 
+  if (payload.showStock !== undefined && !['true', 'false'].includes(String(payload.showStock).trim().toLowerCase())) {
+    errors.push('showStock must be a boolean.');
+  }
+
+  if (
+    payload.showStockBelow !== undefined &&
+    payload.showStockBelow !== '' &&
+    (!Number.isInteger(Number(payload.showStockBelow)) || Number(payload.showStockBelow) < 1)
+  ) {
+    errors.push('showStockBelow must be a whole number of at least 1.');
+  }
+
+  if (payload.gstRate !== undefined && payload.gstRate !== '' && payload.gstRate !== null) {
+    const rate = Number(payload.gstRate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 40) errors.push('gstRate must be a percentage between 0 and 40.');
+  }
+  if (payload.hsnCode !== undefined && payload.hsnCode !== '' && !/^\d{4,8}$/.test(String(payload.hsnCode).trim())) {
+    errors.push('hsnCode must be 4 to 8 digits.');
+  }
+
   return errors;
 }
 

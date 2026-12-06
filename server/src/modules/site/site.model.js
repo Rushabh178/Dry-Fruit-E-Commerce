@@ -8,7 +8,7 @@ const bannerSchema = new mongoose.Schema(
     image: { type: String, trim: true, default: '' },
     imagePublicId: { type: String, trim: true, default: '' },
     ctaText: { type: String, trim: true, default: 'Shop Now' },
-    ctaLink: { type: String, trim: true, default: '/shop' },
+    ctaLink: { type: String, trim: true, default: '/products' },
     isActive: { type: Boolean, default: false },
     startDate: { type: Date, default: null },
     endDate: { type: Date, default: null }

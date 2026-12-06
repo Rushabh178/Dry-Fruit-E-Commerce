@@ -3,6 +3,7 @@ import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
 import authService from '../services/authService.js';
+import PasswordInput from '../components/ui/PasswordInput';
 
 // Step 1 – email input
 // Step 2 – OTP + new password input
@@ -178,9 +179,8 @@ function ForgotPasswordPage() {
               <label htmlFor="new-password" className="text-sm font-semibold text-brand-900">
                 New Password
               </label>
-              <input
+              <PasswordInput
                 id="new-password"
-                type="password"
                 value={newPassword}
                 onChange={(e) => { setNewPassword(e.target.value); setPasswordError(''); }}
                 placeholder="At least 6 characters"
@@ -194,9 +194,8 @@ function ForgotPasswordPage() {
               <label htmlFor="confirm-password" className="text-sm font-semibold text-brand-900">
                 Confirm Password
               </label>
-              <input
+              <PasswordInput
                 id="confirm-password"
-                type="password"
                 value={confirmPassword}
                 onChange={(e) => { setConfirmPassword(e.target.value); setPasswordError(''); }}
                 placeholder="Repeat new password"

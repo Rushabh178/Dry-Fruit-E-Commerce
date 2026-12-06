@@ -154,7 +154,7 @@ const siteService = {
       title: String(payload.title || '').trim(),
       subtitle: String(payload.subtitle || '').trim(),
       ctaText: String(payload.ctaText || 'Shop Now').trim(),
-      ctaLink: String(payload.ctaLink || '/shop').trim(),
+      ctaLink: String(payload.ctaLink || '/products').trim(),
       isActive: parseBool(payload.isActive) ?? false,
       startDate: parseDate(payload.startDate),
       endDate: parseDate(payload.endDate),

@@ -34,8 +34,14 @@ export const createOrder = asyncHandler(async (req, res) => {
 });
 
 export const cancelMyOrder = asyncHandler(async (req, res) => {
-  const data = await ordersService.cancelOrder(req.params.orderId, req.user);
-  return res.status(200).json(createApiResponse({ message: 'Order cancelled successfully.', data }));
+  const data = await ordersService.cancelOrder(req.params.orderId, req.user, req.body || {});
+  const refundNote = data.refundOutcome === 'processed' ? ' Your refund has been issued to the original payment method.' : data.refundOutcome === 'pending' ? ' Your refund is being processed.' : '';
+  return res.status(200).json(createApiResponse({ message: `Order cancelled successfully.${refundNote}`, data }));
+});
+
+export const cancelOrderDelivery = asyncHandler(async (req, res) => {
+  const data = await ordersService.cancelDelivery(req.params.orderId, req.user, req.body || {});
+  return res.status(200).json(createApiResponse({ message: 'Marked as not delivered. The order is cancelled and sent for refund review.', data }));
 });
 
 export const updateOrderStatus = asyncHandler(async (req, res) => {

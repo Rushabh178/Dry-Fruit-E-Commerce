@@ -40,6 +40,10 @@ export async function completeDelivery(orderId, { otp, photo }) {
   return unwrap(await client.post(`/orders/${orderId}/delivery/complete`, body, { headers: authHeaders() }));
 }
 
+export async function cancelDelivery(orderId, { reason, note }) {
+  return unwrap(await client.post(`/orders/${orderId}/delivery/cancel`, { reason, note }, { headers: authHeaders() }));
+}
+
 export async function broadcastOrderDelivery(orderId) {
   return unwrap(await client.post(`/orders/${orderId}/dispatch`, null, { headers: authHeaders() }));
 }

@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { signInWithGooglePopup } from '../../services/auth/firebaseAuth.js';
+import PasswordInput from '../../components/ui/PasswordInput';
 
 const initialValues = {
 	email: '',
@@ -202,10 +203,9 @@ function Login() {
 								Forgot password?
 							</Link>
 						</div>
-						<input
+						<PasswordInput
 							id="password"
 							name="password"
-							type="password"
 							autoComplete="current-password"
 							value={values.password}
 							onChange={handleChange}

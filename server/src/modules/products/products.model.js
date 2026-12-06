@@ -36,6 +36,12 @@ const productSchema = new mongoose.Schema(
     rating: { type: Number, min: 0, max: 5, default: 0 },
     reviewsCount: { type: Number, min: 0, default: 0 },
     featured: { type: Boolean, default: false },
+    // Scarcity: customers only see "Only N left" when the admin switches this on, and only at/below the threshold.
+    showStock: { type: Boolean, default: false },
+    showStockBelow: { type: Number, min: 1, default: 10 },
+    // Tax: blank gstRate = the store-wide default from Finance → Business settings.
+    gstRate: { type: Number, min: 0, max: 40, default: null },
+    hsnCode: { type: String, default: '', trim: true, maxlength: 8 },
     reviews: { type: [reviewSchema], default: [] },
     // Weight-based variants (optional — if empty, product uses base price/stock)
     variants: { type: [variantSchema], default: [] },

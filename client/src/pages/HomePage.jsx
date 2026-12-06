@@ -209,12 +209,21 @@ function HomePage() {
                   <p className="max-w-md text-center text-sm text-white/90">{banner.subtitle}</p>
                 )}
                 {banner.ctaText && (
-                  <Link
-                    to={banner.ctaLink || '/shop'}
-                    className="mt-1 rounded-full bg-white px-5 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-50"
-                  >
-                    {banner.ctaText}
-                  </Link>
+                  /^https?:\/\//i.test(banner.ctaLink || '') ? (
+                    <a
+                      href={banner.ctaLink}
+                      className="mt-1 rounded-full bg-white px-5 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-50"
+                    >
+                      {banner.ctaText}
+                    </a>
+                  ) : (
+                    <Link
+                      to={!banner.ctaLink || banner.ctaLink === '/shop' ? '/products' : banner.ctaLink}
+                      className="mt-1 rounded-full bg-white px-5 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-50"
+                    >
+                      {banner.ctaText}
+                    </Link>
+                  )
                 )}
               </div>
             )}

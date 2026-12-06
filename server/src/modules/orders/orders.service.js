@@ -2,11 +2,12 @@ import { randomInt, timingSafeEqual } from 'node:crypto';
 import mongoose from 'mongoose';
 import Order, { ORDER_STATUSES } from './orders.model.js';
 import Payment from '../payments/payments.model.js';
+import refundsService from '../payments/refunds.service.js';
 import Product from '../products/products.model.js';
 import User from '../users/users.model.js';
 import { sendDeliveryOtpEmail, sendOrderStatusEmail } from '../../utils/emailService.js';
 import { saveDeliveryProof } from '../../utils/deliveryProofStorage.js';
-import { buildInvoiceFileName, generateInvoicePdf } from '../../utils/invoiceService.js';
+import invoiceService from '../accounting/invoices.service.js';
 
 const ORDER_FLOW = [
   'Placed',
@@ -135,8 +136,118 @@ function normalizeShippingAddress(address) {
   return normalized;
 }
 
+// Store policy: a customer may cancel only until packing starts. After that there is no cancellation,
+// refund or exchange (these are perishable food items).
+export const CUSTOMER_CANCEL_STATUSES = ['Placed', 'Confirmed'];
+const ANY_OPEN_STATUS = ['Placed', 'Confirmed', 'Packed', 'Shipped', 'Out for Delivery'];
+
+export const CUSTOMER_CANCEL_REASONS = {
+  changed_mind: 'Changed my mind',
+  ordered_by_mistake: 'Ordered by mistake',
+  better_price: 'Found a better price',
+  delivery_slow: 'Delivery will take too long',
+  other: 'Other'
+};
+
+export const DELIVERY_CANCEL_REASONS = {
+  customer_unavailable: 'Customer not available at the address',
+  wrong_address: 'Wrong or incomplete address',
+  customer_refused: 'Customer refused to accept the order',
+  unreachable: 'Customer not reachable by phone',
+  other: 'Other'
+};
+
 function canCustomerCancel(order) {
-  return ['Placed', 'Confirmed', 'Packed'].includes(order.orderStatus);
+  return CUSTOMER_CANCEL_STATUSES.includes(order.orderStatus);
+}
+
+/** Put reserved / sold stock back after a cancellation (base stock and the weight variant). */
+async function returnStock(items, { wasPaid }) {
+  for (const item of items) {
+    const quantity = Number(item.quantity || 0);
+    if (!quantity) continue;
+    if (!wasPaid) {
+      // Unpaid: only a reservation was held.
+      await Product.findOneAndUpdate({ _id: item.productId, lockedStock: { $gte: quantity } }, { $inc: { lockedStock: -quantity } });
+      continue;
+    }
+    if (item.variantId) {
+      await Product.findOneAndUpdate(
+        { _id: item.productId },
+        { $inc: { stock: quantity, 'variants.$[variant].stock': quantity } },
+        { arrayFilters: [{ 'variant._id': new mongoose.Types.ObjectId(String(item.variantId)) }] }
+      );
+    } else {
+      await Product.findByIdAndUpdate(item.productId, { $inc: { stock: quantity } });
+    }
+  }
+}
+
+/**
+ * The single place an order gets cancelled (customer, admin, delivery person).
+ *  1. Claim the cancellation atomically — only one cancel can ever win, so stock is returned once and
+ *     a refund is created once, even if two people press the button together.
+ *  2. Return the stock.   3. Refund (auto) or open a refund request (for an admin to decide).
+ */
+async function cancelOrderCore(orderId, { by, reason = '', note = '', actorId = null, allowedStatuses, refund }) {
+  const now = new Date();
+  const before = await Order.findOneAndUpdate(
+    { _id: orderId, orderStatus: { $in: allowedStatuses } },
+    {
+      $set: {
+        orderStatus: 'Cancelled',
+        paymentPending: false,
+        stockReservedUntil: null,
+        dispatch: { status: 'none' },
+        deliveryOtp: '',
+        deliveryOtpAttempts: 0,
+        cancellation: { by, reason, note, at: now, actorId }
+      },
+      $push: { trackingHistory: { status: 'Cancelled', time: now } }
+    },
+    { new: false }
+  );
+
+  if (!before) {
+    const existing = await Order.findById(orderId).select('orderStatus');
+    if (!existing) throw createError('Order not found.', 404);
+    if (existing.orderStatus === 'Cancelled') throw createError('This order is already cancelled.', 409);
+    if (existing.orderStatus === 'Delivered') throw createError('A delivered order cannot be cancelled. There is no refund or exchange once an order is delivered.', 409);
+    throw createError(
+      by === 'customer'
+        ? 'This order can no longer be cancelled — it is already being packed or shipped. There is no refund or exchange after packing.'
+        : `An order that is ${existing.orderStatus} cannot be cancelled this way.`,
+      409
+    );
+  }
+
+  const wasPaid = !before.paymentPending;
+  await returnStock(before.items || [], { wasPaid });
+
+  let refundResult = { status: 'not_paid' };
+  if (before.paymentPending) {
+    await Payment.updateMany({ orderId: before._id, status: 'created' }, { $set: { status: 'failed', reservationExpiresAt: null } });
+  } else if (refund === 'auto') {
+    refundResult = await refundsService.autoRefund(before._id, { reason: reason || 'Order cancelled', source: by, actorId });
+  } else if (refund === 'request') {
+    const payment = await refundsService.requestForOrder(before._id, { reason: reason || 'Order cancelled', source: by });
+    refundResult = { status: payment ? 'requested' : 'not_paid' };
+  }
+
+  try {
+    const owner = await User.findById(before.userId).select('name email').lean();
+    const fresh = await Order.findById(before._id);
+    await sendOrderStatusEmail({
+      to: owner?.email,
+      customerName: owner?.name,
+      order: fresh,
+      previousStatus: before.orderStatus
+    });
+  } catch (_error) {
+    // Cancellation stands even if the email cannot be sent.
+  }
+
+  return { before, refund: refundResult };
 }
 
 function isAdminViewer(viewer) {
@@ -207,7 +318,8 @@ function toDeliveryTask(order) {
       variantWeight: item.variantWeight || '',
       quantity: item.quantity
     })),
-    deliveryProof: order.deliveryProof?.photoUrl ? { deliveredAt: order.deliveryProof.deliveredAt } : null
+    deliveryProof: order.deliveryProof?.photoUrl ? { deliveredAt: order.deliveryProof.deliveredAt } : null,
+    cancellation: order.cancellation ? { reason: order.cancellation.reason, note: order.cancellation.note, by: order.cancellation.by, at: order.cancellation.at } : null
   };
 }
 
@@ -269,7 +381,7 @@ const ordersService = {
 
     const orderIds = orders.map((o) => o._id);
     const payments = await Payment.find({ orderId: { $in: orderIds } })
-      .select('orderId status razorpayOrderId razorpayPaymentId couponCode amount refundStatus')
+      .select('orderId status razorpayOrderId razorpayPaymentId couponCode amount refundStatus refundAmount refundReason refundSource refundError refundRequestedAt refundProcessedAt')
       .lean();
 
     const paymentMap = new Map();
@@ -347,6 +459,13 @@ const ordersService = {
 
     if (order.orderStatus === nextStatus) {
       return order.toObject();
+    }
+
+    // Cancelling returns stock and refunds the customer — never just flip the status.
+    if (nextStatus === 'Cancelled') {
+      await this.cancelByStaff(orderId, actor, { reason: payload.reason, note: payload.note });
+      const cancelled = await Order.findById(orderId).lean();
+      return cancelled;
     }
 
     if (['Shipped', 'Out for Delivery'].includes(nextStatus) && !order.assignedTo) {
@@ -491,7 +610,7 @@ const ordersService = {
         .populate('userId', 'name')
         .populate('items.productId', 'name image')
         .lean(),
-      Order.find({ assignedTo: agentUserId, orderStatus: 'Delivered' })
+      Order.find({ assignedTo: agentUserId, orderStatus: { $in: ['Delivered', 'Cancelled'] }, 'cancellation.by': { $ne: 'customer' } })
         .sort({ updatedAt: -1 })
         .limit(10)
         .populate('userId', 'name')
@@ -665,24 +784,10 @@ const ordersService = {
       throw createError('You are not allowed to access this invoice.', 403);
     }
 
-    const payment = await Payment.findOne({ orderId: order._id }).sort({ createdAt: -1 }).lean();
-    const owner = await User.findById(order.userId).select('name email').lean();
-
-    const invoiceOrder = {
-      ...order,
-      items: (order.items || []).map((item) => ({
-        ...item,
-        name: item.productId?.name || `Product ${String(item.productId?._id || item.productId)}`
-      }))
-    };
-
-    const buffer = await generateInvoicePdf({ order: invoiceOrder, payment, user: owner });
-
-    return {
-      content: buffer,
-      fileName: buildInvoiceFileName(order),
-      mimeType: 'application/pdf'
-    };
+    // The invoice is issued once, numbered, stored in the finance folder, and the same file is served every time.
+    const invoice = await invoiceService.issueInvoice(order._id);
+    const file = await invoiceService.readInvoiceFile(invoice);
+    return { content: file.buffer, fileName: file.fileName, mimeType: file.mimeType };
   },
 
   async getTracking(orderId, viewer) {
@@ -718,6 +823,11 @@ const ordersService = {
       shippingAddress: order.shippingAddress,
       expectedDeliveryDate: getExpectedDeliveryDate(order),
       cancelAllowed: canCustomerCancel(order),
+      cancellation: order.cancellation
+        ? { by: order.cancellation.by, reason: order.cancellation.reason, note: order.cancellation.note, at: order.cancellation.at }
+        : null,
+      refund: refundsService.summarize(paymentRecord),
+      policy: 'No refund or exchange once an order is packed or delivered. You can cancel for a full refund until packing starts.',
       // The delivery code is only ever shown to the customer who owns the order.
       deliveryOtp:
         order.orderStatus === 'Out for Delivery' && String(order.userId) === String(viewer?.userId || '')
@@ -737,59 +847,72 @@ const ordersService = {
     };
   },
 
-  async cancelOrder(orderId, viewer) {
+  /** Customer cancels their own order (only until packing starts). Paid orders are refunded automatically. */
+  async cancelOrder(orderId, viewer, { reason, note } = {}) {
     assertObjectId(orderId, 'orderId');
-    const order = await Order.findById(orderId);
-    if (!order) {
-      throw createError('Order not found.', 404);
-    }
-
+    const order = await Order.findById(orderId).select('userId orderStatus');
+    if (!order) throw createError('Order not found.', 404);
     if (String(order.userId) !== String(viewer?.userId || '')) {
       throw createError('You are not allowed to cancel this order.', 403);
     }
+    const code = String(reason || '').trim();
+    const label = CUSTOMER_CANCEL_REASONS[code] || code.slice(0, 120);
+    const result = await cancelOrderCore(orderId, {
+      by: 'customer',
+      reason: label,
+      note: String(note || '').trim().slice(0, 300),
+      actorId: viewer.userId,
+      allowedStatuses: CUSTOMER_CANCEL_STATUSES,
+      refund: 'auto'
+    });
+    const tracking = await this.getTracking(orderId, viewer);
+    return { ...tracking, refundOutcome: result.refund.status };
+  },
 
-    if (!canCustomerCancel(order)) {
-      throw createError('This order can no longer be cancelled.', 409);
+  /** Admin / manager cancels an order at any open stage. Paid orders are refunded automatically. */
+  async cancelByStaff(orderId, actor, { reason, note } = {}) {
+    assertObjectId(orderId, 'orderId');
+    const result = await cancelOrderCore(orderId, {
+      by: 'admin',
+      reason: String(reason || 'Cancelled by the store').trim().slice(0, 120),
+      note: String(note || '').trim().slice(0, 300),
+      actorId: actor?.userId || null,
+      allowedStatuses: ANY_OPEN_STATUS,
+      refund: 'auto'
+    });
+    return result;
+  },
+
+  /**
+   * Delivery person could not hand the order over (customer unavailable, wrong address, refused…).
+   * The order is cancelled with the reason, the goods go back into stock, and a refund REQUEST is opened
+   * for an admin to approve (full or partial) or reject — it is not automatic because it may be the customer's fault.
+   */
+  async cancelDelivery(orderId, agent, { reason, note } = {}) {
+    assertObjectId(orderId, 'orderId');
+    const code = String(reason || '').trim();
+    if (!DELIVERY_CANCEL_REASONS[code]) throw createError('Choose a reason for not delivering.', 400);
+    const text = String(note || '').trim().slice(0, 300);
+    if (code === 'other' && !text) throw createError('Please describe the reason.', 400);
+
+    const order = await Order.findById(orderId).select('assignedTo orderStatus');
+    if (!order) throw createError('Order not found.', 404);
+    if (String(order.assignedTo || '') !== String(agent?.userId || '')) {
+      throw createError('This order is not assigned to you.', 403);
+    }
+    if (!['Shipped', 'Out for Delivery'].includes(order.orderStatus)) {
+      throw createError(`An order that is ${order.orderStatus} cannot be marked as not delivered.`, 409);
     }
 
-    if (order.paymentPending) {
-      for (const item of order.items) {
-        await Product.findOneAndUpdate(
-          { _id: item.productId, lockedStock: { $gte: item.quantity } },
-          { $inc: { lockedStock: -item.quantity } }
-        );
-      }
-      await Payment.updateMany(
-        { orderId: order._id, status: 'created' },
-        { $set: { status: 'failed', reservationExpiresAt: null } }
-      );
-    } else {
-      for (const item of order.items) {
-        await Product.findByIdAndUpdate(item.productId, { $inc: { stock: item.quantity } });
-      }
-    }
-
-    order.paymentPending = false;
-    order.stockReservedUntil = null;
-    order.orderStatus = 'Cancelled';
-    if (!order.trackingHistory.some((item) => item.status === 'Cancelled')) {
-      order.trackingHistory.push({ status: 'Cancelled', time: new Date() });
-    }
-    await order.save();
-
-    try {
-      const owner = await User.findById(order.userId).select('name email').lean();
-      await sendOrderStatusEmail({
-        to: owner?.email,
-        customerName: owner?.name,
-        order,
-        previousStatus: 'Customer cancellation request'
-      });
-    } catch (_error) {
-      // Keep cancellation successful even if email delivery fails.
-    }
-
-    return this.getTracking(orderId, viewer);
+    const result = await cancelOrderCore(orderId, {
+      by: 'delivery',
+      reason: DELIVERY_CANCEL_REASONS[code],
+      note: text,
+      actorId: agent.userId,
+      allowedStatuses: ['Shipped', 'Out for Delivery'],
+      refund: 'request'
+    });
+    return { id: String(orderId), orderStatus: 'Cancelled', refund: result.refund.status };
   }
 };
 

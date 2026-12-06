@@ -87,6 +87,20 @@ const orderSchema = new mongoose.Schema(
       ),
       default: () => ({})
     },
+    // Why / by whom the order was cancelled (customer, admin, delivery person, or the system on payment expiry).
+    cancellation: {
+      type: new mongoose.Schema(
+        {
+          by: { type: String, enum: ['customer', 'admin', 'delivery', 'system'], required: true },
+          reason: { type: String, default: '', trim: true },
+          note: { type: String, default: '', trim: true },
+          at: { type: Date, default: Date.now },
+          actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
+        },
+        { _id: false }
+      ),
+      default: null
+    },
     trackingHistory: { type: [trackingEventSchema], default: [] }
   },
   { timestamps: true }

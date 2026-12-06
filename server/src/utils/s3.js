@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import env from '../config/env.js';
 
 // Keys we create always start with this, so we can tell them apart from old Cloudinary public ids.
@@ -54,4 +54,18 @@ export async function deleteFromS3(key) {
   if (!key || !key.startsWith(S3_KEY_PREFIX)) return { deleted: false };
   await getClient().send(new DeleteObjectCommand({ Bucket: env.s3Bucket, Key: key }));
   return { deleted: true };
+}
+
+/** Private objects (finance documents): never given a public URL; read back through the API. */
+export async function putPrivateObject({ key, buffer, mimetype }) {
+  await getClient().send(
+    new PutObjectCommand({ Bucket: env.s3Bucket, Key: key, Body: buffer, ContentType: mimetype, CacheControl: 'private, no-store' })
+  );
+}
+
+export async function getPrivateObject(key) {
+  const result = await getClient().send(new GetObjectCommand({ Bucket: env.s3Bucket, Key: key }));
+  const chunks = [];
+  for await (const chunk of result.Body) chunks.push(chunk);
+  return Buffer.concat(chunks);
 }

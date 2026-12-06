@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { useCart } from '../../contexts/CartContext.jsx';
 import { useWishlist } from '../../contexts/WishlistContext.jsx';
 import SmartImage from '../common/SmartImage.jsx';
+import { scarcityMessage } from '../../utils/scarcity.js';
 
 function formatCurrency(value) {
   const amount = Number(value);
@@ -52,6 +53,7 @@ function ProductCard({ product, index, animation, onAddToCart }) {
 
   const activePrice = selectedVariant ? selectedVariant.price : product.price;
   const activeStock = selectedVariant ? selectedVariant.stock : product.stock;
+  const scarcityText = scarcityMessage(product, activeStock);
 
   const discountValue = Math.max(0, Number(product.discountPercent ?? product.discount ?? 0));
   const discountText =
@@ -223,9 +225,10 @@ function ProductCard({ product, index, animation, onAddToCart }) {
           <p className="text-2xl font-semibold text-brand-900">{currentPrice}</p>
           {originalPrice ? <p className="text-sm text-stone-500 line-through">{originalPrice}</p> : null}
           <span className="premium-chip ml-auto border-[#d7b184] bg-[#fff6e9] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-brand-700">
-            {Number(activeStock) > 0 ? 'In Stock' : 'Sold Out'}
+            {Number(activeStock) > 0 ? 'Fresh' : 'Sold Out'}
           </span>
         </div>
+        {scarcityText ? <p className="pt-1 text-xs font-semibold text-rose-700">{scarcityText}</p> : null}
 
         <div className="flex items-center justify-between gap-3 pt-2.5">
           <div className="flex items-center rounded-full border border-brand-200 bg-brand-50/80 p-1">

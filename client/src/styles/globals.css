@@ -183,3 +183,19 @@ p {
   cursor: not-allowed;
   opacity: 0.55;
 }
+
+/* Printing a finance report: hide the app chrome, keep the report. */
+@media print {
+  .no-print,
+  header[role='banner'],
+  .skip-link {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  #admin-main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+}

@@ -14,6 +14,7 @@ import { listGroups } from '../services/access/accessApi.js';
 import { useLiveVersion } from '../components/live/Live.jsx';
 import usePermissions from '../hooks/usePermissions.js';
 import { ADMIN_TOKEN_KEY, decodeJwtPayload, getAdminRole } from '../services/admin/adminSession.js';
+import PasswordInput from '../components/ui/PasswordInput';
 
 const EMPTY_FORM = { name: '', email: '', password: '', groupId: '' };
 
@@ -336,8 +337,7 @@ function AdminUsersPage({ initialTab = 'user' }) {
               ) : null}
               <label className="block space-y-1 text-sm font-medium text-stone-700">
                 <span>New password <span className="font-normal text-stone-400">(leave blank to keep the current one)</span></span>
-                <input
-                  type="password"
+                <PasswordInput
                   minLength={8}
                   autoComplete="new-password"
                   value={editUser.password}
@@ -379,13 +379,22 @@ function AdminUsersPage({ initialTab = 'user' }) {
               ].map(({ field, label, type }) => (
                 <label key={field} className="block space-y-1 text-sm font-medium text-stone-700">
                   <span>{label}</span>
-                  <input
-                    type={type}
-                    required
-                    value={createForm[field]}
-                    onChange={(e) => setCreateForm((f) => ({ ...f, [field]: e.target.value }))}
-                    className="h-10 w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 text-sm text-brand-900 outline-none"
-                  />
+                  {type === 'password' ? (
+                    <PasswordInput
+                      required
+                      value={createForm[field]}
+                      onChange={(e) => setCreateForm((f) => ({ ...f, [field]: e.target.value }))}
+                      className="h-10 w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 text-sm text-brand-900 outline-none"
+                    />
+                  ) : (
+                    <input
+                      type={type}
+                      required
+                      value={createForm[field]}
+                      onChange={(e) => setCreateForm((f) => ({ ...f, [field]: e.target.value }))}
+                      className="h-10 w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 text-sm text-brand-900 outline-none"
+                    />
+                  )}
                 </label>
               ))}
               {(
