@@ -51,6 +51,18 @@ export const updateFeaturedCategories = asyncHandler(async (req, res) => {
     .json(createApiResponse({ message: 'Featured categories updated.', data }));
 });
 
+// ─── Admin: Homepage layout ────────────────────────────────────────────────
+
+export const updateLayout = asyncHandler(async (req, res) => {
+  const data = await siteService.updateLayout(req.body || {});
+  return res.status(200).json(createApiResponse({ message: 'Homepage updated.', data }));
+});
+
+export const uploadImage = asyncHandler(async (req, res) => {
+  const data = await siteService.uploadImage(req.file || null);
+  return res.status(201).json(createApiResponse({ message: 'Image uploaded.', data }));
+});
+
 // ─── Admin: Banners ────────────────────────────────────────────────────────
 
 export const listBanners = asyncHandler(async (_req, res) => {

@@ -12,6 +12,7 @@ import {
 } from '../services/address/addressApi.js';
 import { validateCoupon } from '../services/coupons/couponApi.js';
 import {
+  getTaxPreview,
   createRazorpayOrder,
   getPaymentFeeRules,
   loadRazorpayScript,
@@ -19,6 +20,8 @@ import {
   verifyRazorpayPayment
 } from '../services/payments/razorpay.js';
 import { useCart } from '../contexts/CartContext.jsx';
+import GstNote from '../components/common/GstNote.jsx';
+import { checkPincode, getServiceArea } from '../services/serviceArea/serviceAreaApi.js';
 
 const MONGO_OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
 
@@ -145,6 +148,27 @@ function CheckoutPage() {
     [subtotal, deliveryFee, couponDiscount]
   );
 
+  // The GST already inside the total (after discounts and coupon). Shown only when the store is GST-registered.
+  const [tax, setTax] = useState(null);
+  const buyerState = form.state.trim();
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      getTaxPreview({
+        items: items.map((i) => ({ productId: i.backendProductId || i.id, quantity: i.quantity, unitPrice: i.price })),
+        deliveryFee,
+        discount: couponDiscount,
+        state: buyerState
+      })
+        .then((data) => active && setTax(data))
+        .catch(() => active && setTax(null));
+    }, 400);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [items, deliveryFee, couponDiscount, buyerState]);
+
   function setField(field) {
     return (e) => {
       dispatchForm({ field, value: e.target.value });
@@ -206,6 +230,30 @@ function CheckoutPage() {
   useEffect(() => {
     fetchAddressBook();
   }, []);
+
+  // Where we deliver (only when the store has limited delivery to some PIN codes).
+  const [areaInfo, setAreaInfo] = useState(null);
+  const [pinCheck, setPinCheck] = useState(null);
+  useEffect(() => {
+    getServiceArea().then(setAreaInfo).catch(() => setAreaInfo(null));
+  }, []);
+  useEffect(() => {
+    const pin = form.pincode.trim();
+    if (!areaInfo?.enabled || !/^\d{6}$/.test(pin)) {
+      setPinCheck(null);
+      return undefined;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      checkPincode(pin)
+        .then((result) => active && setPinCheck({ ...result, pin }))
+        .catch(() => active && setPinCheck(null));
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [form.pincode, areaInfo]);
 
   // Persist the checkout form locally whenever it changes.
   useEffect(() => {
@@ -398,6 +446,12 @@ function CheckoutPage() {
     const validationError = validateForm(form);
     if (validationError) {
       setFormError(validationError);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (pinCheck && pinCheck.pin === form.pincode.trim() && !pinCheck.serviceable) {
+      setFormError(pinCheck.message || 'We do not deliver to this PIN code yet.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -703,6 +757,23 @@ function CheckoutPage() {
               ))}
             </div>
 
+            {areaInfo?.enabled ? (
+              <div
+                role="status"
+                className={`mt-3 rounded-2xl border px-3 py-2 text-sm ${
+                  pinCheck && pinCheck.pin === form.pincode.trim()
+                    ? pinCheck.serviceable
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-rose-200 bg-rose-50 text-rose-800'
+                    : 'border-brand-200 bg-brand-50 text-brand-800'
+                }`}
+              >
+                {pinCheck && pinCheck.pin === form.pincode.trim()
+                  ? pinCheck.message
+                  : `We currently deliver in ${areaInfo.areas.map((a) => a.name).join(', ')}. Enter your PIN code to check.`}
+              </div>
+            ) : null}
+
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-sm font-medium text-stone-700">
                 <span>Landmark</span>
@@ -861,6 +932,7 @@ function CheckoutPage() {
               <span>Total</span>
               <span>₹{totalAmount.toLocaleString('en-IN')}</span>
             </div>
+            <GstNote tax={tax} />
           </div>
 
           {/* Coupon */}

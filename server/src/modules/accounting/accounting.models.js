@@ -47,7 +47,7 @@ const journalEntrySchema = new Schema(
     // Where it came from. Auto-posted entries carry a unique sourceKey so they can never be posted twice.
     sourceType: {
       type: String,
-      enum: ['manual', 'sale', 'refund', 'bill', 'bill_payment', 'reversal', 'opening', 'payroll', 'salary_payment', 'statutory_payment', 'bank_recon'],
+      enum: ['manual', 'sale', 'refund', 'bill', 'bill_payment', 'reversal', 'opening', 'payroll', 'salary_payment', 'statutory_payment', 'bank_recon', 'gateway_transfer'],
       default: 'manual'
     },
     sourceKey: { type: String, default: undefined },
@@ -55,7 +55,10 @@ const journalEntrySchema = new Schema(
     // Which set of books the entry belongs to. 'auto' (and old entries): the accrual book always, the cash book only
     // when money moves. 'both': in full in each book. 'accrual' / 'cash': that book only.
     books: { type: String, enum: ['auto', 'both', 'accrual', 'cash'], default: 'auto' },
-    // Entries are never edited or deleted. A mistake is fixed by posting a reversal.
+    // A mistake is normally fixed by posting a reversal. The toolbox can also change the date or delete an entry;
+    // a deleted entry stays in the collection but is left out of every report (queries ask for deletedAt: null).
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     reversalOf: { type: Schema.Types.ObjectId, ref: 'JournalEntry', default: null },
     reversedBy: { type: Schema.Types.ObjectId, ref: 'JournalEntry', default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null }
@@ -120,7 +123,14 @@ const billPaymentSchema = new Schema(
   {
     amount: { type: Number, required: true, min: 0.01 },
     date: { type: Date, required: true },
-    method: { type: String, enum: ['bank', 'cash'], required: true },
+    method: { type: String, enum: ['cheque', 'bank', 'upi', 'card', 'cash'], required: true }, // everything but cash leaves the bank account
+    payee: { type: String, default: '', trim: true, maxlength: 120 }, // who it was paid to
+    postMonth: { type: String, default: '' }, // YYYY-MM it is booked in; `date` is the cheque / payment date
+    // A voided payment stays on the bill as history; its journal entry is reversed.
+    voidedAt: { type: Date, default: null },
+    voidDate: { type: Date, default: null },
+    voidReason: { type: String, default: '', trim: true, maxlength: 200 },
+    voidedByName: { type: String, default: '' },
     reference: { type: String, default: '', trim: true },
     entryId: { type: Schema.Types.ObjectId, ref: 'JournalEntry' },
     documentId: { type: Schema.Types.ObjectId, ref: 'FinanceDocument' },
@@ -235,6 +245,11 @@ const invoiceSchema = new Schema(
     seller: { type: partySchema, default: () => ({}) },
     buyer: { type: partySchema, default: () => ({}) },
     items: { type: [invoiceLineSchema], default: [] },
+    // How the total was arrived at, printed on the invoice
+    subtotal: { type: Number, default: 0 },
+    discount: { type: Number, default: 0 },
+    deliveryFee: { type: Number, default: 0 },
+    couponCode: { type: String, default: '' },
     taxable: { type: Number, default: 0 },
     cgst: { type: Number, default: 0 },
     sgst: { type: Number, default: 0 },
@@ -343,6 +358,22 @@ const bankReconciliationSchema = new Schema(
 );
 bankReconciliationSchema.index({ openSlot: 1 }, { unique: true, sparse: true });
 
+// ── Change history: who changed a date, deleted a transaction or unposted a reconciliation, and why ──
+const financeAuditSchema = new Schema(
+  {
+    action: { type: String, enum: ['date_changed', 'deleted', 'unposted', 'voided'], required: true },
+    ref: { type: String, required: true }, // "#12" or "REC-0001"
+    description: { type: String, default: '' },
+    reason: { type: String, required: true, trim: true, maxlength: 200 },
+    before: { type: Schema.Types.Mixed, default: null },
+    after: { type: Schema.Types.Mixed, default: null },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    userName: { type: String, default: '' }
+  },
+  { timestamps: true }
+);
+financeAuditSchema.index({ createdAt: -1 });
+
 // ── Counters for human-friendly numbers (PO-0001, BILL-0001, journal #) ──────
 const counterSchema = new Schema({ _id: String, seq: { type: Number, default: 0 } });
 
@@ -358,4 +389,5 @@ export const Employee = model('Employee', employeeSchema);
 export const Payslip = model('Payslip', payslipSchema);
 export const RecurringExpense = model('RecurringExpense', recurringExpenseSchema);
 export const BankReconciliation = model('BankReconciliation', bankReconciliationSchema);
+export const FinanceAudit = model('FinanceAudit', financeAuditSchema);
 export const Counter = model('Counter', counterSchema, { live: false });

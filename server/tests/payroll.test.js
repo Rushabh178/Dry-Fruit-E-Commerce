@@ -164,10 +164,10 @@ describe('opening (brought-forward) and closing balances', () => {
   it('exports carry the opening and closing columns', async () => {
     await seed();
     const csv = (await svc.exportReport({ report: 'ledger', format: 'csv', from: '2025-03-01', to: '2025-03-31' })).buffer.toString('utf8');
-    assert.match(csv, /Balance brought forward/);
-    assert.match(csv, /balance carried forward/i);
+    assert.match(csv, /Beginning balance/);
+    assert.match(csv, /ending balance/i);
     const trial = (await svc.exportReport({ report: 'trial', format: 'csv', from: '2025-03-01', to: '2025-03-31' })).buffer.toString('utf8');
-    assert.match(trial, /Opening Dr,Opening Cr,Period Dr,Period Cr,Closing Dr,Closing Cr/);
+    assert.match(trial, /Beginning balance,Debit,Credit,Ending balance/);
     const bal = (await svc.exportReport({ report: 'balance', format: 'csv', from: '2025-03-01', to: '2025-03-31' })).buffer.toString('utf8');
     assert.match(bal, /Opening,Closing/);
     const pdf = await svc.exportReport({ report: 'ledger', format: 'pdf', from: '2025-03-01', to: '2025-03-31' });

@@ -1,3 +1,4 @@
+import GstNote from '../components/common/GstNote.jsx';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useLiveVersion } from '../components/live/Live.jsx';
@@ -689,6 +690,7 @@ function AdminOrdersPage() {
                                       Total: ₹
                                       {Number(order.total || 0).toLocaleString('en-IN')}
                                     </p>
+                                    <GstNote tax={order.tax} />
                                   </div>
                                 </div>
                               </div>

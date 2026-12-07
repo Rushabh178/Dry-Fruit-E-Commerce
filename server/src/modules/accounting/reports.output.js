@@ -1,5 +1,11 @@
 // Turns report data into downloadable files: CSV (opens in Excel) and PDF with the company letterhead.
 import { header, render } from './documents.js';
+import { ledgerTotals } from './ledger.math.js';
+
+const SHORT_TYPE = {
+  sale: 'Invoice', refund: 'Refund', bill: 'Bill', bill_payment: 'Payment', manual: 'Journal', opening: 'Opening',
+  reversal: 'Reversal', payroll: 'Payroll', salary_payment: 'Salary', statutory_payment: 'Statutory', bank_recon: 'Bank adj.', gateway_transfer: 'To bank'
+};
 
 export const REPORTS = {
   trial: 'Trial balance',
@@ -12,12 +18,20 @@ export const REPORTS = {
 
 const BASIS_LABEL = { accrual: 'Accrual basis', cash: 'Cash basis' };
 const day = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
-const money = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Negative amounts print in brackets, the accounting way.
+const money = (v) => {
+  const n = Number(v || 0);
+  const text = Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return n < 0 ? `(${text})` : text;
+};
 
 /** Plain description of what a report covers, used in headings. */
 function periodText(report, meta, data = {}) {
   if (report === 'aging') return `As of ${day(meta.generatedAt)}`;
-  if (report === 'recon') return `${data.number} · ${data.accountName} (${data.account}) · statement closing ${day(data.closingDate)} · ${data.status === 'posted' ? `posted ${day(data.postedAt)}` : 'DRAFT, not posted'}`;
+  if (report === 'recon') {
+    const status = data.status === 'posted' ? `posted ${day(data.postedAt)}${data.postedByName ? ` by ${data.postedByName}` : ''}` : 'DRAFT, not posted';
+    return `${data.number} · G/L ${data.account} ${data.accountName}${data.bankAccountNumber ? ` · A/c ${data.bankAccountNumber}` : ''} · closing ${day(data.closingDate)} · ${status}`;
+  }
   if (report === 'pl' || report === 'ledger') return `${meta.from ? day(meta.from) : 'Beginning'} to ${meta.to ? day(meta.to) : day(meta.generatedAt)}`;
   const end = meta.asOf ? day(meta.asOf) : day(meta.generatedAt);
   // With a start date the sheet also carries the opening (brought-forward) position.
@@ -25,75 +39,93 @@ function periodText(report, meta, data = {}) {
 }
 
 /**
+ * Bank reconciliation report, laid out the way accountants expect it: bank side, ledger side, difference, then
+ * everything that cleared. `wide` rows are a label with its figure, `head` rows are column headings.
+ */
+function reconTable(data) {
+  const s = data.summary || {};
+  const closing = day(data.closingDate);
+  const note = (i) => [i.party, i.memo, i.reference && !String(i.memo).includes(i.reference) ? i.reference : ''].filter(Boolean).join(' · ');
+  const wide = (label, value = '', extra = {}) => ({ c: [label, '', '', value, ''], b: true, wide: true, ...extra });
+  const heading = (label) => ({ c: [label, '', '', '', ''], b: true, span: true, gap: true });
+  const items = data.items || [];
+  const of = (type, cleared) => items.filter((i) => i.type === type && Boolean(i.cleared) === cleared);
+  // checks are listed as positive amounts; journal items keep their sign
+  const value = (type, i) => (type === 'other' ? i.amount : Math.abs(i.amount));
+  const total = (type, list) => list.reduce((sum, i) => sum + Math.round(value(type, i) * 100), 0) / 100;
+
+  const open = (label, type, columns, figure, totalLabel) => {
+    const list = of(type, false);
+    if (!list.length) return [wide(totalLabel, figure, { gap: true })];
+    return [
+      heading(label),
+      { c: columns, head: true },
+      ...list.map((i) => ({ c: [day(i.date), `#${i.entryNo}`, note(i), value(type, i), ''] })),
+      wide(totalLabel, figure)
+    ];
+  };
+  const adjustments = (label, list, figure) => [
+    ...(list?.length
+      ? [heading(label), { c: ['Date', '', 'Notes', 'Amount', ''], head: true }, ...list.map((i) => ({ c: [day(i.date), '', i.memo, i.amount, ''] }))]
+      : []),
+    wide(`Plus/Minus: ${label}`, figure, list?.length ? {} : { gap: true })
+  ];
+  const cleared = (label, type) => {
+    const list = of(type, true);
+    if (!list.length) return [];
+    return [
+      heading(label),
+      { c: ['Date', 'Tran #', 'Notes', 'Amount', 'Date cleared'], head: true },
+      ...list.map((i) => ({ c: [day(i.date), `#${i.entryNo}`, note(i), value(type, i), closing] })),
+      wide(`Total ${label}`, total(type, list))
+    ];
+  };
+  const clearedRows = [...cleared('Cleared Checks', 'check'), ...cleared('Cleared Deposits', 'deposit'), ...cleared('Cleared Other Items', 'other')];
+
+  return {
+    title: 'Bank Reconciliation Report',
+    size: 8.5,
+    noHead: true,
+    cols: [{ label: 'Date', w: 62 }, { label: 'Number', w: 40 }, { label: 'Description', w: 240 }, { label: 'Amount', w: 83, num: true }, { label: 'Date cleared', w: 70, num: true }],
+    rows: [
+      wide(`Balance Per Bank Statement as of ${closing}`, s.statementBalance),
+      ...open('Deposits in Transit', 'deposit', ['Date', 'Tran #', 'Notes', 'Amount', ''], s.depositsInTransit, 'Plus: Deposits in Transit'),
+      ...open('Outstanding Checks', 'check', ['Check date', 'Number', 'Payee', 'Amount', ''], s.outstandingChecks, 'Less: Outstanding Checks'),
+      ...open('Other Outstanding Items', 'other', ['Date', 'Tran #', 'Notes', 'Amount', ''], s.otherItems, 'Plus/Minus: Other Items'),
+      ...adjustments('Bank Reconciling Items', data.bankItems, s.bankItemsTotal),
+      wide('Reconciled Bank Balance', s.reconciledStatement, { rule: true }),
+      wide(`Balance per GL as of ${closing}`, s.glBalance, { gap: true }),
+      ...adjustments('Book Reconciling Items', data.bookItems, s.bookItemsTotal),
+      wide('Reconciled Balance Per G/L', s.reconciledGL, { rule: true }),
+      wide('Difference (Reconciled Bank Balance and Reconciled Balance Per G/L)', s.difference, { gap: true, rule: true }),
+      ...(clearedRows.length ? [heading('Cleared Items:'), ...clearedRows] : [])
+    ],
+    note: `${data.notes ? `Note: ${data.notes}  ` : ''}${data.postedFigures ? `The books changed after posting. G/L balance when posted: ${Number(data.postedFigures.glBalance).toFixed(2)}.  ` : ''}${s.balanced ? 'Reconciled: statement and ledger agree.' : `OUT OF BALANCE: ${data.status === 'posted' ? 'the books changed after posting.' : 'this reconciliation has not been posted.'}`}`
+  };
+}
+
+/**
  * One report as a table: { title, cols: [{ label, w, num }], rows: [{ c: [...], b? }], note }.
  * `b` marks a total row. Numbers stay numbers so CSV keeps them numeric.
  */
 export function tableFor(report, data) {
-  if (report === 'recon') {
-    const s = data.summary || {};
-    const TYPE = { deposit: 'Deposit', check: 'Check', other: 'Other (JE)' };
-    const sum = (label, v, b) => ({ c: ['', '', label, '', v], b });
-    const itemRows = (rows) => rows.map((i) => ({ c: [day(i.date), `#${i.entryNo}`, i.memo, TYPE[i.type] || i.type, i.amount] }));
-    const ticked = (data.items || []).filter((i) => i.cleared);
-    const open = (data.items || []).filter((i) => !i.cleared);
-    return {
-      title: REPORTS.recon,
-      size: 8.5,
-      cols: [{ label: 'Date', w: 58 }, { label: 'Entry', w: 40 }, { label: 'Description', w: 212 }, { label: 'Type', w: 60 }, { label: 'Amount', w: 125, num: true }],
-      rows: [
-        { c: ['General ledger', '', '', '', ''], b: true, span: true },
-        sum('G/L balance at closing day', s.glBalance),
-        sum('+/- Book reconciling items', s.bookItemsTotal),
-        sum('Reconciled G/L balance', s.reconciledGL, true),
-        { c: ['Bank statement', '', '', '', ''], b: true, span: true },
-        sum('Balance per bank statement', s.statementBalance),
-        sum('+ Deposits in transit', s.depositsInTransit),
-        sum('- Outstanding checks', s.outstandingChecks),
-        sum('+/- Other items', s.otherItems),
-        sum('+/- Bank reconciling items', s.bankItemsTotal),
-        sum('Reconciled statement balance', s.reconciledStatement, true),
-        sum(s.balanced ? 'Difference' : 'DIFFERENCE', s.difference, true),
-        { c: [`Cleared with the statement: deposits ${money(s.totals?.deposits)} · checks ${money(s.totals?.checks)} · other ${money(s.totals?.other)}`, '', '', '', ''], i: true, span: true },
-        { c: [`Cleared items (${ticked.length})`, '', '', '', ''], b: true, span: true },
-        ...itemRows(ticked),
-        { c: [`Outstanding at closing day (${open.length})`, '', '', '', ''], b: true, span: true },
-        ...itemRows(open),
-        ...(data.bookItems?.length ? [{ c: ['Book adjustments posted to the journal', '', '', '', ''], b: true, span: true }, ...data.bookItems.map((i) => ({ c: [day(i.date), '', `${i.memo} (account ${i.offsetAccount})`, 'Book', i.amount] }))] : []),
-        ...(data.bankItems?.length ? [{ c: ['Bank-side adjustments (statement only)', '', '', '', ''], b: true, span: true }, ...data.bankItems.map((i) => ({ c: ['', '', i.memo, 'Bank', i.amount] }))] : [])
-      ],
-      note: data.notes ? `Note: ${data.notes}` : s.balanced ? 'Reconciled: statement and ledger agree.' : 'OUT OF BALANCE: this reconciliation has not been posted.'
-    };
-  }
-  if (report === 'trial' && data.hasOpening) {
-    return {
-      title: REPORTS.trial,
-      size: 8,
-      cols: [
-        { label: 'Code', w: 36 },
-        { label: 'Account', w: 123 },
-        { label: 'Opening Dr', w: 56, num: true },
-        { label: 'Opening Cr', w: 56, num: true },
-        { label: 'Period Dr', w: 56, num: true },
-        { label: 'Period Cr', w: 56, num: true },
-        { label: 'Closing Dr', w: 56, num: true },
-        { label: 'Closing Cr', w: 56, num: true }
-      ],
-      rows: [
-        ...data.rows.map((r) => ({ c: [r.code, r.name, r.openingDebit || '', r.openingCredit || '', r.periodDebit || '', r.periodCredit || '', r.debit || '', r.credit || ''] })),
-        { c: ['', 'Total', data.totalOpeningDebit, data.totalOpeningCredit, data.totalPeriodDebit, data.totalPeriodCredit, data.totalDebit, data.totalCredit], b: true }
-      ],
-      note: data.balanced ? 'Debits and credits are equal.' : `OUT OF BALANCE by ${money(data.difference)}.`
-    };
-  }
+  if (report === 'recon') return reconTable(data);
   if (report === 'trial') {
     return {
       title: REPORTS.trial,
-      cols: [{ label: 'Code', w: 60 }, { label: 'Account', w: 255 }, { label: 'Debit', w: 90, num: true }, { label: 'Credit', w: 90, num: true }],
-      rows: [
-        ...data.rows.map((r) => ({ c: [r.code, r.name, r.debit || '', r.credit || ''] })),
-        { c: ['', 'Total', data.totalDebit, data.totalCredit], b: true }
+      cols: [
+        { label: 'Code', w: 40 },
+        { label: 'Account', w: 175 },
+        { label: 'Beginning balance', w: 80, num: true },
+        { label: 'Debit', w: 60, num: true },
+        { label: 'Credit', w: 60, num: true },
+        { label: 'Ending balance', w: 80, num: true }
       ],
-      note: data.balanced ? 'Debits and credits are equal.' : `OUT OF BALANCE by ${money(data.difference)}.`
+      rows: [
+        ...data.rows.map((r) => ({ c: [r.code, r.name, r.opening, r.periodDebit || '', r.periodCredit || '', r.closing] })),
+        { c: ['', 'Total', data.totalOpening, data.totalPeriodDebit, data.totalPeriodCredit, data.totalClosing], b: true }
+      ],
+      note: `${data.balanced ? 'Debits and credits are equal.' : `OUT OF BALANCE by ${money(data.difference)}.`} Debit balances are positive; credit balances are in brackets (negative in CSV).`
     };
   }
   if (report === 'balance' && data.hasOpening) {
@@ -115,19 +147,33 @@ export function tableFor(report, data) {
     };
   }
   if (report === 'ledger') {
+    const totals = data.totals || ledgerTotals(data.accounts);
+    const note = data.accounts.length ? 'Debit balances are positive; credit balances are in brackets (negative in CSV).' : 'No postings in this period.';
+    if (data.view === 'concise') {
+      return {
+        title: `${REPORTS.ledger} (concise)`,
+        cols: [{ label: 'Code', w: 40 }, { label: 'Account', w: 175 }, { label: 'Beginning balance', w: 80, num: true }, { label: 'Debit', w: 60, num: true }, { label: 'Credit', w: 60, num: true }, { label: 'Ending balance', w: 80, num: true }],
+        rows: [
+          ...data.accounts.map((a) => ({ c: [a.code, a.name, a.beginning, a.totalDebit || '', a.totalCredit || '', a.ending] })),
+          { c: ['', 'Total', totals.beginning, totals.debit, totals.credit, totals.ending], b: true }
+        ],
+        note
+      };
+    }
     const rows = [];
     for (const a of data.accounts) {
-      rows.push({ c: [`${a.code} · ${a.name}`, '', '', '', '', ''], b: true, span: true });
-      rows.push({ c: ['', '', 'Balance brought forward', '', '', a.opening], i: true });
-      for (const r of a.rows) rows.push({ c: [day(r.date), `#${r.entryNo}`, r.memo, r.debit || '', r.credit || '', r.balance] });
-      rows.push({ c: ['', '', 'Total movement / balance carried forward', a.totalDebit, a.totalCredit, a.closing], b: true });
+      rows.push({ c: [`${a.code} · ${a.name}`, '', '', '', '', '', ''], b: true, span: true });
+      rows.push({ c: ['', '', '', 'Beginning balance', '', '', a.beginning], i: true });
+      for (const r of a.rows) rows.push({ c: [day(r.date), `#${r.entryNo}`, `${SHORT_TYPE[r.sourceType] || r.sourceType || ''} ${r.reference || ''}`.trim(), r.memo, r.debit || '', r.credit || '', r.running] });
+      rows.push({ c: ['', '', '', 'Total / ending balance', a.totalDebit, a.totalCredit, a.ending], b: true });
     }
+    if (data.accounts.length) rows.push({ c: ['', '', '', 'Grand total', totals.debit, totals.credit, ''], b: true });
     return {
-      title: REPORTS.ledger,
-      size: 8.5,
-      cols: [{ label: 'Date', w: 58 }, { label: 'Entry', w: 38 }, { label: 'Description', w: 189 }, { label: 'Debit', w: 70, num: true }, { label: 'Credit', w: 70, num: true }, { label: 'Balance', w: 70, num: true }],
+      title: `${REPORTS.ledger} (detail)`,
+      size: 8,
+      cols: [{ label: 'Date', w: 52 }, { label: 'Entry', w: 30 }, { label: 'Type / Ref', w: 100 }, { label: 'Description', w: 121 }, { label: 'Debit', w: 62, num: true }, { label: 'Credit', w: 62, num: true }, { label: 'Balance', w: 68, num: true }],
       rows,
-      note: rows.length ? 'Balances are shown on each account’s normal side (debit for assets and expenses, credit for the rest).' : 'No postings in this period.'
+      note
     };
   }
   if (report === 'balance') {
@@ -225,17 +271,25 @@ function drawTable(doc, t) {
     doc.moveTo(50, y + 14).lineTo(50 + total, y + 14).strokeColor('#d9c3a4').stroke();
     y += 20;
   };
-  headRow();
+  if (!t.noHead) headRow();
   for (const row of t.rows) {
     if (y > 760) {
       doc.addPage();
       y = 60;
-      headRow();
+      if (!t.noHead) headRow();
     }
-    doc.font(row.b ? 'Helvetica-Bold' : row.i ? 'Helvetica-Oblique' : 'Helvetica').fontSize(size).fillColor('#111');
+    if (row.gap) y += 8;
+    doc.font(row.b || row.head ? 'Helvetica-Bold' : row.i ? 'Helvetica-Oblique' : 'Helvetica').fontSize(size).fillColor('#111');
     let x = 50;
     row.c.forEach((value, i) => {
       const col = t.cols[i];
+      if (row.wide && i < 3) {
+        // label across the first three columns, its figure in the amount column
+        const span = t.cols[0].w + t.cols[1].w + t.cols[2].w;
+        if (i === 0) doc.text(fit(doc, value, span - 8), x, y, { width: span - 6, lineBreak: false });
+        x += col.w;
+        return;
+      }
       if (row.span && i === 0) {
         // an account heading runs across the whole table
         doc.text(fit(doc, value, total - 8), x, y, { width: total - 6, lineBreak: false });
@@ -247,7 +301,9 @@ function drawTable(doc, t) {
       doc.text(fit(doc, text, col.w - 8), x, y, { width: col.w - 6, align: col.num ? 'right' : 'left', lineBreak: false });
       x += col.w;
     });
-    if (row.b) doc.moveTo(50, y - 3).lineTo(50 + total, y - 3).strokeColor('#e8dcc7').lineWidth(0.5).stroke();
+    if (row.head) doc.moveTo(50, y + 12).lineTo(50 + total, y + 12).strokeColor('#555').lineWidth(0.7).stroke();
+    if (row.rule) doc.moveTo(50 + total - t.cols[4].w - t.cols[3].w, y + 12).lineTo(50 + total - t.cols[4].w, y + 12).strokeColor('#111').lineWidth(0.9).stroke();
+    if (row.b && !t.noHead) doc.moveTo(50, y - 3).lineTo(50 + total, y - 3).strokeColor('#e8dcc7').lineWidth(0.5).stroke();
     y += 17;
   }
   if (t.note) {

@@ -30,6 +30,11 @@ export async function createRazorpayOrder(payload) {
   return response.data?.data;
 }
 
+export async function getTaxPreview(payload) {
+  const response = await httpClient.post('/payments/tax-preview', payload);
+  return response.data?.data;
+}
+
 export async function getPaymentFeeRules() {
   const response = await httpClient.get('/payments/fee-rules');
   return response.data?.data;

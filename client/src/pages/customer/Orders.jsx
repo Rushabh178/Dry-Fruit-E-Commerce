@@ -1,3 +1,4 @@
+import GstNote from '../../components/common/GstNote.jsx';
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
@@ -129,7 +130,10 @@ function OrdersPage() {
                 </div>
 
                 <div className="mt-3 flex items-center justify-between">
-                  <p className="text-sm font-semibold text-brand-900">₹{Number(order.total || 0).toLocaleString('en-IN')}</p>
+                  <div>
+                    <p className="text-sm font-semibold text-brand-900">₹{Number(order.total || 0).toLocaleString('en-IN')}</p>
+                    <GstNote tax={order.tax} />
+                  </div>
                   <Link
                     to={`/orders/${order._id}/tracking`}
                     className="rounded-full bg-brand-800 px-4 py-2 text-xs font-semibold text-white"

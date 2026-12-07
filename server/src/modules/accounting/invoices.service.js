@@ -4,12 +4,12 @@ import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import Order from '../orders/orders.model.js';
 import Payment from '../payments/payments.model.js';
-import Product from '../products/products.model.js';
 import User from '../users/users.model.js';
 import { FinanceDocument, Invoice } from './accounting.models.js';
 import { getSettings, loadBrand, nextSeq } from './accounting.service.js';
 import { buildTaxInvoicePdf, readDocumentFile, saveDocument } from './documents.js';
-import { computeInvoice, financialYear, normState } from './gst.math.js';
+import { financialYear } from './gst.math.js';
+import { orderFigures } from './order-tax.js';
 
 const httpError = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const validId = (v) => Boolean(v) && mongoose.Types.ObjectId.isValid(String(v));
@@ -98,29 +98,10 @@ export async function issueInvoice(orderId) {
   if (!won) return waitForNumber(order._id);
 
   const owner = await User.findById(order.userId).select('name email').lean();
-  const ids = [...new Set((order.items || []).map((i) => String(i.productId)))].filter(validId);
-  const products = new Map((await Product.find({ _id: { $in: ids } }).select('name gstRate hsnCode').lean()).map((p) => [String(p._id), p]));
-  const items = (order.items || []).map((i) => {
-    const p = products.get(String(i.productId));
-    return {
-      name: `${p?.name || 'Product'}${i.variantWeight ? ` (${i.variantWeight})` : ''}`,
-      hsn: p?.hsnCode || '',
-      quantity: i.quantity,
-      unitPrice: i.unitPrice,
-      gstRate: p?.gstRate ?? null
-    };
-  });
   const buyerState = order.shippingAddress?.state || '';
-  const interState = registered && normState(buyerState) !== normState(settings.state);
-  const figures = computeInvoice({
-    items,
-    deliveryFee: order.deliveryFee,
-    discount: order.discount,
-    total: order.total,
-    defaultRate: settings.defaultGstRate,
-    registered,
-    interState
-  });
+  const figures = await orderFigures(order, settings);
+  const { interState } = figures;
+  const gross = (order.items || []).reduce((s, i) => s + Math.round(Number(i.quantity) * Number(i.unitPrice) * 100), 0) / 100;
 
   const issuedAt = new Date();
   const fy = financialYear(issuedAt);
@@ -134,7 +115,11 @@ export async function issueInvoice(orderId) {
         fy,
         seq,
         issuedAt,
-        taxInvoice: registered,
+        taxInvoice: figures.registered,
+        subtotal: gross,
+        discount: Number(order.discount) || 0,
+        deliveryFee: Number(order.deliveryFee) || 0,
+        couponCode: payment.couponCode || '',
         interState,
         placeOfSupply: buyerState,
         seller: {

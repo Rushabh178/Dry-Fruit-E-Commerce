@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import toast from 'react-hot-toast';
+import ReconReport from '../../../components/finance/ReconReport.jsx';
 import usePermissions from '../../../hooks/usePermissions.js';
-import { accounting, errMsg, openReconReport } from '../../../services/admin/accountingApi.js';
+import { accounting } from '../../../services/admin/accountingApi.js';
 import { Badge, Btn, Empty, Field, Loading, Modal, TableWrap, fmtDate, inputCls, td, th, today, useAction, useLoad } from '../../../components/finance/ui.jsx';
 
 const money = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const paise = (v) => Math.round(Number(v || 0) * 100);
 const noZero = (p) => (p / 100 === 0 ? 0 : p / 100);
 
+const TYPE_LABEL = { deposit: 'Deposit', check: 'Check', other: 'Journal' };
+
 const ITEM_KINDS = [
+  ['all', 'All transactions'],
   ['deposit', 'Deposits'],
   ['check', 'Checks'],
   ['other', 'Other items (journal entries)'],
@@ -67,9 +70,25 @@ function StartForm({ accounts, onOpen }) {
   const picked = accounts.find((a) => a.code === account);
   useEffect(() => { if (!account && accounts.length) setAccount(accounts.find((a) => a.code === '1010')?.code || accounts[0].code); }, [accounts, account]);
 
+  // With a reconciliation in progress, the boxes show its figures and can be corrected here.
+  const draft = picked?.draft;
+  const saved = draft ? { closingDate: String(draft.closingDate).slice(0, 10), balance: String(draft.statementBalance), number: draft.bankAccountNumber } : null;
+  useEffect(() => {
+    setClosingDate(saved ? saved.closingDate : today());
+    setBalance(saved ? saved.balance : '');
+    setNumber(saved ? saved.number : '');
+  }, [account, saved?.closingDate, saved?.balance, saved?.number]);
+  const changed = Boolean(saved) && (closingDate !== saved.closingDate || balance !== saved.balance || number !== saved.number);
+
   async function submit(e) {
     e.preventDefault();
-    if (picked?.draftId) return onOpen(picked.draftId);
+    if (picked?.draftId) {
+      if (changed) {
+        const r = await act(() => accounting.reconSave(picked.draftId, { closingDate, statementBalance: balance, bankAccountNumber: number }), 'Saved.');
+        if (!r.ok) return;
+      }
+      return onOpen(picked.draftId);
+    }
     const r = await act(() => accounting.reconStart({ account, closingDate, statementBalance: balance, bankAccountNumber: number }));
     if (r.ok) onOpen(r.result._id);
   }
@@ -82,23 +101,23 @@ function StartForm({ accounts, onOpen }) {
             {accounts.map((a) => <option key={a.code} value={a.code}>{a.code} · {a.name}</option>)}
           </select>
         </Field>
-        <Field label="Statement closing day"><input type="date" required className={inputCls} value={closingDate} onChange={(e) => setClosingDate(e.target.value)} disabled={Boolean(picked?.draftId)} /></Field>
-        <Field label="Balance per bank statement"><input type="number" step="0.01" required className={inputCls} value={balance} onChange={(e) => setBalance(e.target.value)} disabled={Boolean(picked?.draftId)} placeholder="0.00" /></Field>
-        <Field label="Bank account no. (optional)"><input maxLength={40} className={inputCls} value={number} onChange={(e) => setNumber(e.target.value)} disabled={Boolean(picked?.draftId)} placeholder="e.g. last 4 digits" /></Field>
+        <Field label="Statement closing day"><input type="date" required className={inputCls} value={closingDate} onChange={(e) => setClosingDate(e.target.value)} /></Field>
+        <Field label="Balance per bank statement" hint="Can be changed until you post."><input type="number" step="0.01" required className={inputCls} value={balance} onChange={(e) => setBalance(e.target.value)} placeholder="0.00" /></Field>
+        <Field label="Bank account no. (optional)"><input maxLength={40} className={inputCls} value={number} onChange={(e) => setNumber(e.target.value)} placeholder="e.g. last 4 digits" /></Field>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-stone-600">
           {picked ? <>Ledger balance now <b>{money(picked.balance)}</b>. {picked.lastClosingDate ? <>Last reconciled to {fmtDate(picked.lastClosingDate)} ({picked.lastNumber}).</> : 'Never reconciled.'}</> : null}
           {picked?.draftId ? <span className="ml-1 font-semibold text-amber-800">A reconciliation is already in progress for this account.</span> : null}
         </p>
-        <Btn type="submit" disabled={busy || !account || (!picked?.draftId && balance === '')}>{picked?.draftId ? 'Continue the one in progress' : busy ? 'Starting…' : 'Start'}</Btn>
+        <Btn type="submit" disabled={busy || !account || balance === '' || !closingDate}>{picked?.draftId ? (changed ? 'Save changes and continue' : 'Continue the one in progress') : busy ? 'Starting…' : 'Start'}</Btn>
       </div>
     </form>
   );
 }
 
-function History({ rows, onOpen }) {
-  if (!rows.length) return <Empty>No reconciliations yet. Start one above; every posted reconciliation is kept here with its report.</Empty>;
+function History({ rows, onOpen, onReport }) {
+  if (!rows.length) return <Empty>No reconciliations yet. Start one above; posted reconciliations are kept here with their reports.</Empty>;
   return (
     <TableWrap>
       <table className="min-w-full">
@@ -115,7 +134,7 @@ function History({ rows, onOpen }) {
               <td className={td}>
                 <div className="flex gap-1.5">
                   <Btn variant="ghost" className="!h-8 !px-2.5 text-xs" onClick={() => onOpen(r._id)}>{r.status === 'posted' ? 'View' : 'Continue'}</Btn>
-                  <Btn variant="ghost" className="!h-8 !px-2.5 text-xs" onClick={() => openReconReport(r._id).catch((e) => toast.error(errMsg(e, 'Could not open the report.')))}>Report</Btn>
+                  <Btn variant="ghost" className="!h-8 !px-2.5 text-xs" onClick={() => onReport(r._id)}>Report</Btn>
                 </div>
               </td>
             </tr>
@@ -189,14 +208,14 @@ function Reconcile({ id, onBack }) {
   const accountsQ = useLoad(() => accounting.accounts());
   const [busy, act] = useAction();
   const rec = recQ.data;
-  const editable = Boolean(rec) && !rec.readOnly && can('accounting.journal');
+  const editable = Boolean(rec) && !rec.readOnly && can('accounting.reconcile', 'accounting.journal');
 
-  const [statement, setStatement] = useState('');
   const [cleared, setCleared] = useState(new Set());
   const [bankItems, setBankItems] = useState([]);
   const [bookItems, setBookItems] = useState([]);
   const [dirty, setDirty] = useState(false);
-  const [kind, setKind] = useState('deposit');
+  const [kind, setKind] = useState('all');
+  const [report, setReport] = useState(false);
   const [field, setField] = useState('number');
   const [needle, setNeedle] = useState('');
   const [adjusting, setAdjusting] = useState(false);
@@ -208,7 +227,6 @@ function Reconcile({ id, onBack }) {
   dirtyRef.current = dirty;
   useEffect(() => {
     if (!rec || dirtyRef.current) return;
-    setStatement(String(rec.statementBalance ?? ''));
     setCleared(new Set(rec.items.filter((i) => i.cleared).map((i) => i.key)));
     setBankItems(rec.bankItems || []);
     setBookItems(rec.bookItems || []);
@@ -216,17 +234,17 @@ function Reconcile({ id, onBack }) {
   }, [rec]);
 
   const items = useMemo(() => rec?.items || [], [rec]);
-  const live = useMemo(() => (rec && !rec.readOnly ? calc({ items, glBalance: rec.summary.glBalance, cleared, statement, bankItems, bookItems }) : rec?.summary), [rec, items, cleared, statement, bankItems, bookItems]);
+  const live = useMemo(() => (rec && !rec.readOnly ? calc({ items, glBalance: rec.summary.glBalance, cleared, statement: rec.statementBalance, bankItems, bookItems }) : rec?.summary), [rec, items, cleared, bankItems, bookItems]);
 
   const shown = useMemo(() => {
     if (kind === 'bank' || kind === 'book') return [];
     const n = needle.trim().toLowerCase();
     return items.filter((i) => {
-      if (i.type !== kind) return false;
+      if (kind !== 'all' && i.type !== kind) return false;
       if (!n) return true;
       if (field === 'number') return !Number.isFinite(Number(n)) || i.entryNo >= Number(n);
       if (field === 'amount') return !Number.isFinite(Number(n)) || Math.abs(i.amount) >= Number(n);
-      return i.memo.toLowerCase().includes(n);
+      return `${i.memo} ${i.party || ''} ${i.reference || ''}`.toLowerCase().includes(n);
     });
   }, [items, kind, field, needle]);
 
@@ -236,7 +254,7 @@ function Reconcile({ id, onBack }) {
   const addAdjustment = (side, item) => touch(() => { if (side === 'book') setBookItems((l) => [...l, item]); else setBankItems((l) => [...l, item]); setKind(side); });
   const removeItem = (side, index) => touch(() => (side === 'book' ? setBookItems((l) => l.filter((_, n) => n !== index)) : setBankItems((l) => l.filter((_, n) => n !== index))));
 
-  const payload = () => ({ statementBalance: Number(statement), cleared: [...cleared], bankItems, bookItems });
+  const payload = () => ({ cleared: [...cleared], bankItems, bookItems });
   const save = async () => {
     const r = await act(() => accounting.reconSave(id, payload()), 'Saved.');
     if (r.ok) {
@@ -248,12 +266,12 @@ function Reconcile({ id, onBack }) {
   };
   async function print() {
     if (editable && dirty && !(await save())) return;
-    openReconReport(id).catch((e) => toast.error(errMsg(e, 'Could not open the report.')));
+    setReport(true);
   }
   async function postIt() {
-    if (!window.confirm(`Post reconciliation ${rec.number}?\n\n${bookItems.length ? `${bookItems.length} journal entr${bookItems.length === 1 ? 'y' : 'ies'} will be posted for the book adjustments. ` : ''}The ticked lines are settled and the report is stored. This cannot be undone.`)) return;
+    if (!window.confirm(`Post reconciliation ${rec.number}?\n\n${bookItems.length ? `${bookItems.length} journal entr${bookItems.length === 1 ? 'y' : 'ies'} will be posted for the book adjustments. ` : ''}The ticked lines are settled. After that it cannot be modified unless it is unposted from the Toolbox.`)) return;
     if (dirty && !(await save())) return;
-    const r = await act(() => accounting.reconPost(id), 'Reconciliation posted and stored.');
+    const r = await act(() => accounting.reconPost(id), 'Reconciliation posted.');
     if (r.ok) {
       dirtyRef.current = false;
       setDirty(false);
@@ -280,25 +298,28 @@ function Reconcile({ id, onBack }) {
           <h1 className="text-2xl font-semibold text-brand-900">Bank Reconcile <span className="font-mono text-base text-stone-500">{rec.number}</span></h1>
           {rec.status === 'posted' ? <Badge tone="green">Posted {fmtDate(rec.postedAt)}</Badge> : <Badge tone="amber">{dirty ? 'Unsaved changes' : 'In progress'}</Badge>}
         </div>
-        <Btn variant="ghost" onClick={() => setHelp((h) => !h)}>Help</Btn>
+        <div className="flex gap-2">
+          <Btn variant="ghost" onClick={() => setHelp((h) => !h)}>Help</Btn>
+        </div>
       </div>
 
       {help ? (
         <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
           <p className="font-semibold">How to reconcile</p>
           <ol className="mt-1 list-decimal space-y-0.5 pl-5">
-            <li>Type the balance shown on the bank statement (Bank Information).</li>
-            <li>Pick Deposits, Checks and Other items in turn and tick every line that appears on the statement. Ticked lines add to Item Totals. Lines you leave unticked stay as deposits in transit or outstanding checks.</li>
+            <li>This screen only shows the figures. To change the closing day or the statement balance before posting, go to All reconciliations, change them at the top and continue.</li>
+            <li>Tick every line that appears on the statement. Ticked lines add to Item Totals. Lines you leave unticked stay as deposits in transit or outstanding checks.</li>
+            <li>Online payments appear one by one. If the bank paid several in one amount after taking a fee, tick all of them and add the fee with Adjust.</li>
             <li>Use Adjust for anything the bank has that the books do not (fees, interest) or for a bank mistake.</li>
-            <li>When the Difference is 0.00, Post. The report is stored under All reconciliations.</li>
+            <li>When the Difference is 0.00, Post. A posted reconciliation cannot be modified; to reopen it, use Toolbox → Unpost reconciliation.</li>
           </ol>
         </div>
       ) : null}
 
       <div className="grid gap-3 lg:grid-cols-3">
         <Panel title="GL Information">
-          <Row label="Bank Account Name" value={rec.accountName} />
-          <Row label="Bank Account Number" value={rec.bankAccountNumber || rec.account} />
+          <Row label="G/L Account" value={`${rec.account} · ${rec.accountName}`} />
+          <Row label="Bank Account Number" value={rec.bankAccountNumber || '—'} />
           <Row label="Closing Day" value={fmtDate(rec.closingDate)} />
           <Row label="G/L Balance" value={s.glBalance} mark />
           <Row label="+/- Book Reconciling Items" value={s.bookItemsTotal} />
@@ -306,9 +327,7 @@ function Reconcile({ id, onBack }) {
           <Row label="Difference" value={s.difference} bold mark={!s.balanced} />
         </Panel>
         <Panel title="Bank Information">
-          <Row label="Balance Per Bank Statement">
-            {editable ? <input type="number" step="0.01" aria-label="Balance per bank statement" className="h-8 rounded-md border border-brand-200 bg-white px-2 text-right text-sm tabular-nums outline-none focus:border-brand-500" value={statement} onChange={(e) => touch(() => setStatement(e.target.value))} /> : <span className="rounded-md bg-stone-100 px-2 py-1 text-right tabular-nums">{money(s.statementBalance)}</span>}
-          </Row>
+          <Row label="Balance Per Bank Statement" value={s.statementBalance} />
           <Row label="+ Deposits in Transit" value={s.depositsInTransit} />
           <Row label="- Outstanding Checks" value={s.outstandingChecks} />
           <Row label="+/- Other Items" value={s.otherItems} />
@@ -329,7 +348,10 @@ function Reconcile({ id, onBack }) {
         <div className="grid gap-3 p-3 md:grid-cols-[1fr_9rem]">
           <div className="min-w-0 space-y-3">
             {rec.readOnly ? (
-              <p className="text-sm text-stone-600">Frozen when it was posted. Ticked lines were cleared against the statement; the rest were outstanding at the closing day.</p>
+              <>
+                <p className="text-sm text-stone-600">Posted, so nothing here can be modified. To reopen it, use Toolbox → Unpost reconciliation. Ticked lines were cleared against the statement; the rest are outstanding at the closing day.</p>
+                {rec.postedFigures ? <p className="rounded-xl bg-amber-50 p-2.5 text-sm text-amber-900">The books changed after this was posted. The figures show them as they are now. G/L balance when posted: {money(rec.postedFigures.glBalance)}.</p> : null}
+              </>
             ) : (
               <div className="flex flex-wrap items-end gap-3">
                 <Field label="Item">
@@ -393,13 +415,14 @@ function Reconcile({ id, onBack }) {
             ) : shown.length ? (
               <TableWrap>
                 <table className="min-w-full">
-                  <thead className="bg-brand-50/70"><tr><th className={th}>Number</th><th className={th}>Date</th><th className={th}>Memo</th><th className={`${th} text-right`}>Amount</th><th className={th}>Clear?</th></tr></thead>
+                  <thead className="bg-brand-50/70"><tr><th className={th}>Number</th><th className={th}>Date</th><th className={th}>Type</th><th className={th}>Memo</th><th className={`${th} text-right`}>Amount</th><th className={th}>Clear?</th></tr></thead>
                   <tbody>
                     {shown.map((i) => (
                       <tr key={i.key} onClick={editable ? () => flip(i.key) : undefined} className={`border-t border-brand-100 ${editable ? 'cursor-pointer hover:bg-brand-50/40' : ''} ${cleared.has(i.key) ? 'bg-emerald-50/60' : ''}`}>
                         <td className={`${td} font-mono text-xs`}>{i.entryNo}</td>
                         <td className={`${td} whitespace-nowrap`}>{fmtDate(i.date)}</td>
-                        <td className={td}>{i.memo}</td>
+                        <td className={td}>{TYPE_LABEL[i.type]}</td>
+                        <td className={td}>{i.memo}{i.reference || i.party ? <span className="block text-xs text-stone-500">{[i.party, i.reference].filter(Boolean).join(' · ')}</span> : null}</td>
                         <td className={`${td} text-right tabular-nums`}>{money(Math.abs(i.amount))}{i.type === 'other' ? <span className="ml-1 text-xs text-stone-500">{i.amount < 0 ? 'Cr' : 'Dr'}</span> : null}</td>
                         <td className={td}><input type="checkbox" aria-label={`Clear ${i.memo}`} disabled={!editable} checked={cleared.has(i.key)} onChange={() => flip(i.key)} onClick={(e) => e.stopPropagation()} className="h-4 w-4 accent-emerald-700" /></td>
                       </tr>
@@ -407,7 +430,8 @@ function Reconcile({ id, onBack }) {
                   </tbody>
                 </table>
               </TableWrap>
-            ) : <Empty>No {ITEM_KINDS.find(([k]) => k === kind)?.[1].toLowerCase()} to match{needle ? ' for this search' : ''}.</Empty>}
+            ) : <Empty>No {kind === 'all' ? 'transactions' : ITEM_KINDS.find(([k]) => k === kind)?.[1].toLowerCase()} to match{needle ? ' for this search' : ''}.</Empty>}
+            {editable && rec.laterCount ? <p className="text-xs text-amber-800">{rec.laterCount} transaction{rec.laterCount === 1 ? ' is' : 's are'} dated after the closing day, so not listed here.</p> : null}
           </div>
 
           <div className="flex flex-row flex-wrap gap-2 md:flex-col">
@@ -427,6 +451,7 @@ function Reconcile({ id, onBack }) {
         {editable && s.balanced ? <p className="border-t border-brand-100 bg-emerald-50 px-4 py-2 text-sm text-emerald-800">✓ The statement and the ledger agree. {dirty ? 'Save or Post to keep your work.' : 'Ready to post.'}</p> : null}
       </div>
 
+      {report ? <ReconReport id={id} onClose={() => setReport(false)} /> : null}
       {adjusting ? <AdjustForm accounts={accountsQ.data || []} closingDate={rec.closingDate} onClose={() => setAdjusting(false)} onAdd={addAdjustment} /> : null}
     </section>
   );
@@ -439,17 +464,19 @@ export default function BankReconcilePage() {
   const accountsQ = useLoad(() => accounting.reconAccounts(), [id]);
   const listQ = useLoad(() => accounting.reconList(), [id]);
   const open = (rid) => setParams(rid ? { id: rid } : {});
+  const [report, setReport] = useState('');
 
   if (id) return <Reconcile id={id} onBack={() => open('')} />;
   return (
     <section className="space-y-4">
       <div>
         <h1 className="text-2xl font-semibold text-brand-900">Bank reconciliation</h1>
-        <p className="text-sm text-stone-600">Match the ledger’s bank account to the bank statement. Each posted reconciliation is stored here with its report.</p>
+        <p className="text-sm text-stone-600">Match the ledger’s bank account to the bank statement. Posted reconciliations are kept here; their reports follow the books.</p>
       </div>
-      {can('accounting.journal') && accountsQ.data ? <StartForm accounts={accountsQ.data} onOpen={open} /> : null}
+      {can('accounting.reconcile', 'accounting.journal') && accountsQ.data ? <StartForm accounts={accountsQ.data} onOpen={open} /> : null}
       <h2 className="text-base font-semibold text-brand-900">Previous reconciliations</h2>
-      {listQ.loading && !listQ.data ? <Loading /> : <History rows={listQ.data || []} onOpen={open} />}
+      {listQ.loading && !listQ.data ? <Loading /> : <History rows={listQ.data || []} onOpen={open} onReport={setReport} />}
+      {report ? <ReconReport id={report} onClose={() => setReport('')} /> : null}
     </section>
   );
 }

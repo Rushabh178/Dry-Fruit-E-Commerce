@@ -5,6 +5,8 @@ import { errMsg } from '../../services/admin/accountingApi.js';
 
 export const inr = (value) =>
   `${Number(value) < 0 ? '−' : ''}₹${Math.abs(Number(value) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+/** Report style: negative amounts in brackets. */
+export const acct = (value) => (Number(value) < 0 ? `(${inr(-Number(value))})` : inr(Number(value) || 0));
 export const fmtDate = (value) => (value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 export const today = () => new Date().toISOString().slice(0, 10);
 
@@ -61,7 +63,7 @@ export function Badge({ tone = 'stone', children }) {
 }
 
 /** Full-screen sheet on phones, centred dialog on larger screens. Esc and the backdrop close it. */
-export function Modal({ title, onClose, children, wide = false }) {
+export function Modal({ title, onClose, children, wide = false, extraWide = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
@@ -76,7 +78,7 @@ export function Modal({ title, onClose, children, wide = false }) {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-premium sm:rounded-3xl ${wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'}`}
+        className={`max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white p-5 shadow-premium sm:rounded-3xl ${extraWide ? 'sm:max-w-5xl' : wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'}`}
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <h3 className="text-lg font-semibold text-brand-900">{title}</h3>

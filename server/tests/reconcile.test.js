@@ -32,6 +32,7 @@ before(() => {
   fakes.counter = installFake(models.Counter);
   fakes.recon = installFake(models.BankReconciliation, { unique: ['number', 'openSlot'] });
   fakes.payment = installFake(Payment);
+  fakes.invoice = installFake(models.Invoice);
 });
 after(async () => {
   Object.values(fakes).forEach((f) => f.restore());
@@ -117,7 +118,7 @@ describe('bank reconciliation', () => {
     await recon.save(rec._id, { notes: 'still editable' });
   });
 
-  it('posting journals the book item, freezes the figures and settles the ticked lines', async () => {
+  it('posting journals the book item and settles the ticked lines', async () => {
     await seedBank();
     let rec = await recon.start({ account: '1010', closingDate: '2026-04-30', statementBalance: 7950, bankAccountNumber: 'XX1234' }, USER);
     rec = await tick(rec, 'Capital', 'Vendor check');
@@ -130,9 +131,8 @@ describe('bank reconciliation', () => {
     assert.equal(await svc.listAccounts().then((a) => a.find((x) => x.code === '5380').balance), 50);
     const fee = (await svc.listJournal({ sourceType: 'bank_recon' })).rows[0];
     assert.equal(fee.sourceRef, done.number);
-    // frozen: later journal activity does not change the stored report
-    await svc.postManual({ date: D('2026-04-25'), memo: 'Late entry', lines: [{ account: '1010', debit: 1 }, { account: '3000', credit: 1 }] }, USER);
-    assert.equal((await recon.getReconciliation(done._id)).summary.glBalance, 13000);
+    assert.equal(done.postedFigures, null);
+    assert.equal(done.summary.glBalance, 13000); // its own fee entry stays an adjustment, not counted twice
   });
 
   it('settled lines drop out of the next reconciliation; the deposit in transit carries over', async () => {
@@ -189,5 +189,56 @@ describe('bank reconciliation', () => {
     const posted = await recon.reportFile(rec._id);
     assert.equal(posted.buffer.subarray(0, 4).toString(), '%PDF');
     assert.ok(!/draft/.test(posted.fileName));
+  });
+});
+
+describe('online payments in the bank reconciliation', () => {
+  const paid = (extra = {}) => fakes.payment.seed({ razorpayOrderId: 'o1', razorpayPaymentId: 'pay_1', amount: 500, status: 'captured', createdAt: D('2026-04-10'), ...extra });
+  const open = () => recon.start({ account: '1010', closingDate: '2026-04-30', statementBalance: 400 }, USER);
+  const refunded = { refundStatus: 'processed', refundAmount: 100, refundProcessedAt: D('2026-04-12') };
+
+  it('an online payment is a deposit and its refund is a check on the bank account', async () => {
+    paid(refunded);
+    await syncSalesAndRefunds({ force: true });
+    const rec = await open();
+    assert.deepEqual(rec.items.map((i) => [i.type, i.amount]), [['deposit', 500], ['check', -100]]);
+    assert.equal(rec.summary.glBalance, 400);
+  });
+
+  it('payments posted to Razorpay Clearing earlier are moved to the bank, once', async () => {
+    const p = paid(refunded);
+    await postEntry({ date: D('2026-04-10'), memo: 'Online sale', sourceType: 'sale', sourceKey: `sale:${p._id}`, lines: [{ account: '1100', debit: 500 }, { account: '4000', credit: 500 }] });
+    await postEntry({ date: D('2026-04-12'), memo: 'Customer refund', sourceType: 'refund', sourceKey: `refund:${p._id}`, lines: [{ account: '4100', debit: 100 }, { account: '1100', credit: 100 }] });
+    await syncSalesAndRefunds({ force: true });
+    await syncSalesAndRefunds({ force: true });
+    assert.equal(await bal('1100'), 0);
+    assert.equal(await bal('1010'), 400);
+    assert.equal(await bal('4000'), 500); // revenue is not counted twice
+    assert.deepEqual((await open()).items.map((i) => [i.type, i.amount]), [['deposit', 500], ['check', -100]]);
+  });
+
+  it('the statement balance and closing day can be corrected until posted', async () => {
+    const rec = await open();
+    const saved = await recon.save(rec._id, { statementBalance: 999, closingDate: '2026-05-31' });
+    assert.equal(saved.statementBalance, 999);
+    assert.equal(new Date(saved.closingDate).toISOString().slice(0, 10), '2026-05-31');
+    await assert.rejects(recon.save(rec._id, { statementBalance: '' }), /bank statement/);
+    await recon.save(rec._id, { statementBalance: 0 });
+    await recon.post(rec._id, USER);
+    await assert.rejects(recon.save(rec._id, { statementBalance: 5 }), /already posted/);
+  });
+
+  it('the report lists the bank side, the ledger side and the cleared items', async () => {
+    paid();
+    await syncSalesAndRefunds({ force: true });
+    let rec = await recon.start({ account: '1010', closingDate: '2026-04-30', statementBalance: 500 }, USER);
+    rec = await recon.save(rec._id, { cleared: rec.items.map((i) => i.key) });
+    const layout = await recon.reportLayout(rec._id);
+    const labels = layout.rows.map((r) => r.c[0]);
+    for (const label of ['Less: Outstanding Checks', 'Reconciled Bank Balance', 'Reconciled Balance Per G/L', 'Cleared Deposits', 'Total Cleared Deposits']) {
+      assert.ok(labels.includes(label), label);
+    }
+    assert.equal(layout.rows.find((r) => r.c[0] === 'Total Cleared Deposits').c[3], 500);
+    assert.equal((await recon.reportFile(rec._id)).buffer.subarray(0, 4).toString(), '%PDF');
   });
 });

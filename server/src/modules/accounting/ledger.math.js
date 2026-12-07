@@ -106,6 +106,9 @@ export function trialBalance(accounts, lines, before = []) {
       code,
       name,
       type,
+      // one signed figure: debit balances positive, credit balances negative
+      opening: fromPaise(openDr - openCr),
+      closing: fromPaise(debit - credit),
       openingDebit: fromPaise(openDr),
       openingCredit: fromPaise(openCr),
       periodDebit: fromPaise(m.debit),
@@ -120,6 +123,8 @@ export function trialBalance(accounts, lines, before = []) {
   for (const code of new Set([...move.keys(), ...prior.keys()])) if (!known.has(code)) add(code, '(unknown account)', 'unknown');
   return {
     rows,
+    totalOpening: fromPaise(sums.openDr - sums.openCr),
+    totalClosing: fromPaise(sums.debit - sums.credit),
     totalOpeningDebit: fromPaise(sums.openDr),
     totalOpeningCredit: fromPaise(sums.openCr),
     totalPeriodDebit: fromPaise(sums.perDr),
@@ -256,9 +261,25 @@ export function generalLedger(accounts, before, within) {
   for (const a of accounts) {
     const ledger = accountLedger(a.type, prior.get(a.code) || [], during.get(a.code) || []);
     if (!ledger.rows.length && ledger.opening === 0) continue;
-    out.push({ code: a.code, name: a.name, type: a.type, ...ledger });
+    // Report sign, as in the trial balance: debit balances positive, credit balances negative.
+    const signed = (v) => fromPaise((isDebitNature(a.type) ? 1 : -1) * toPaise(v));
+    out.push({
+      code: a.code,
+      name: a.name,
+      type: a.type,
+      ...ledger,
+      beginning: signed(ledger.opening),
+      ending: signed(ledger.closing),
+      rows: ledger.rows.map((r) => ({ ...r, running: signed(r.balance) }))
+    });
   }
   return out;
+}
+
+/** Grand totals of a general ledger report (the output of generalLedger). */
+export function ledgerTotals(list) {
+  const sum = (key) => fromPaise(list.reduce((s, a) => s + toPaise(a[key]), 0));
+  return { beginning: sum('beginning'), debit: sum('totalDebit'), credit: sum('totalCredit'), ending: sum('ending') };
 }
 
 /** Ageing of unpaid bills as of `now`. Buckets by days past due. */
@@ -305,11 +326,14 @@ export function toCashBasis(entries, billByPayment = new Map()) {
       out.push(entry);
       continue;
     }
-    if (entry.sourceType === 'bill_payment') {
-      const payId = String(entry.sourceKey || '').replace(/^billpay:/, '');
+    // A voided payment is the mirror image, so it takes the cost back out of the same accounts.
+    const voided = entry.sourceType === 'reversal' && String(entry.sourceKey || '').startsWith('billvoid:');
+    if (entry.sourceType === 'bill_payment' || voided) {
+      const payId = String(entry.sourceKey || '').replace(/^bill(pay|void):/, '');
       const bill = billByPayment.get(payId);
-      const cashLines = entry.lines.filter((l) => toPaise(l.credit) > 0 && CASH_CODES.includes(l.account));
-      const pay = entry.lines.reduce((s, l) => s + toPaise(l.debit), 0);
+      const [moneySide, billSide] = voided ? ['debit', 'credit'] : ['credit', 'debit'];
+      const cashLines = entry.lines.filter((l) => toPaise(l[moneySide]) > 0 && CASH_CODES.includes(l.account));
+      const pay = entry.lines.reduce((s, l) => s + toPaise(l[billSide]), 0);
       const weights = (bill?.lines || []).map((l) => ({ account: l.account, w: Math.round(Number(l.quantity) * Number(l.unitCost) * 100) }));
       const weightTotal = weights.reduce((s, w) => s + w.w, 0);
       if (bill && cashLines.length && weightTotal > 0 && pay > 0) {
@@ -320,8 +344,8 @@ export function toCashBasis(entries, billByPayment = new Map()) {
           given += part;
           split.set(w.account, (split.get(w.account) || 0) + part);
         });
-        const costLines = [...split].filter(([, p]) => p > 0).map(([account, p]) => ({ account, debit: fromPaise(p), credit: 0 }));
-        out.push({ ...entry, lines: [...costLines, ...cashLines.map((l) => ({ account: l.account, debit: 0, credit: l.credit }))] });
+        const costLines = [...split].filter(([, p]) => p > 0).map(([account, p]) => ({ account, debit: 0, credit: 0, [billSide]: fromPaise(p) }));
+        out.push({ ...entry, lines: [...costLines, ...cashLines.map((l) => ({ account: l.account, debit: 0, credit: 0, [moneySide]: l[moneySide] }))] });
         continue;
       }
     }

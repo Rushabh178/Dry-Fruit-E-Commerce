@@ -24,10 +24,12 @@ const FinanceInvoices = lazy(() => import('../pages/admin/finance/Invoices.jsx')
 const FinanceSettings = lazy(() => import('../pages/admin/finance/Settings.jsx'));
 const FinanceExpenses = lazy(() => import('../pages/admin/finance/Expenses.jsx'));
 const FinanceReconcile = lazy(() => import('../pages/admin/finance/BankReconcile.jsx'));
+const FinanceToolbox = lazy(() => import('../pages/admin/finance/Toolbox.jsx'));
 const FinancePayroll = lazy(() => import('../pages/admin/finance/Payroll.jsx'));
 const AdminInventoryPage = lazy(() => import('../pages/admin/Inventory.jsx'));
 const AdminHomepagePage = lazy(() => import('../pages/AdminHomepagePage.jsx'));
 const AdminUsersPage = lazy(() => import('../pages/AdminUsersPage.jsx'));
+const AdminDeliveryAreasPage = lazy(() => import('../pages/AdminDeliveryAreasPage.jsx'));
 const AdminBannersPage = lazy(() => import('../pages/AdminBannersPage.jsx'));
 const AccessControlPage = lazy(() => import('../pages/admin/AccessControl.jsx'));
 const DeliveryPage = lazy(() => import('../pages/delivery/DeliveryPage.jsx'));
@@ -61,6 +63,7 @@ export function createAdminRoutes(wrap) {
                 { path: 'invoices', element: wrap(<FinanceInvoices />) },
                 { path: 'documents', element: wrap(<FinanceDocuments />) },
                 { path: 'reconcile', element: wrap(<FinanceReconcile />) },
+                { path: 'toolbox', element: wrap(<FinanceToolbox />) },
                 { path: 'ledger', element: wrap(<FinanceLedger />) },
                 { path: 'journal', element: wrap(<FinanceJournal />) },
                 { path: 'reports', element: wrap(<FinanceReports />) },
@@ -74,8 +77,9 @@ export function createAdminRoutes(wrap) {
             { path: 'reviews', element: wrap(<Live topics={['products']}><AdminReviewsPage /></Live>) },
             { path: 'users', element: wrap(<Live topics={['access']}><AdminUsersPage initialTab="user" /></Live>) },
             { path: 'admins', element: wrap(<Live topics={['access']}><AdminUsersPage initialTab="admin" /></Live>) },
-            { path: 'homepage', element: wrap(<Live remount topics={['site']}><AdminHomepagePage /></Live>) },
+            { path: 'homepage', element: wrap(<AdminHomepagePage />) },
             { path: 'banners', element: wrap(<Live topics={['site']}><AdminBannersPage /></Live>) },
+            { path: 'delivery-areas', element: wrap(<Live topics={['access']}><AdminDeliveryAreasPage /></Live>) },
             { path: 'inventory', element: wrap(<Live topics={['products']}><AdminInventoryPage /></Live>) },
             { path: 'access', element: wrap(<AccessControlPage />) }
           ]

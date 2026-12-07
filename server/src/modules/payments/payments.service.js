@@ -1,3 +1,5 @@
+import { getSettings } from '../accounting/accounting.service.js';
+import { orderFigures, taxSummary } from '../accounting/order-tax.js';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import Razorpay from 'razorpay';
@@ -7,6 +9,7 @@ import invoiceService from '../accounting/invoices.service.js';
 import couponsService from '../coupons/coupons.service.js';
 import Order from '../orders/orders.model.js';
 import Product from '../products/products.model.js';
+import { assertDeliverable } from '../service-area/service-area.service.js';
 import Payment from './payments.model.js';
 import User from '../users/users.model.js';
 
@@ -199,6 +202,7 @@ const paymentsService = {
     }
 
     const shippingAddress = normalizeShippingAddress(payload.address);
+    await assertDeliverable(shippingAddress.pincode);
 
     const requestedDeliveryFee = normalizePositiveNumber(payload.deliveryFee || 0, 'deliveryFee');
     const requestedAmount = normalizePositiveNumber(payload.amount, 'amount');
@@ -303,8 +307,21 @@ const paymentsService = {
       throw buildError('Pricing mismatch. Please refresh checkout and retry.', 409);
     }
 
+    // Record the GST inside this total now, so a later rate change never rewrites an old bill.
+    const settings = await getSettings();
+    const gstReady = !settings.gstin || Boolean(settings.state);
+    let tax = null;
+    if (gstReady) {
+      const figures = await orderFigures({ items: normalizedItems, deliveryFee: computedDeliveryFee, discount, total: finalAmount, shippingAddress }, settings);
+      figures.lines.forEach((line, i) => {
+        normalizedItems[i].gstRate = line.gstRate;
+      });
+      tax = taxSummary(figures);
+    }
+
     const orderDoc = await Order.create({
       userId: user.userId,
+      tax,
       items: normalizedItems,
       subtotal: Number(subtotal.toFixed(2)),
       deliveryFee: computedDeliveryFee,
@@ -355,6 +372,21 @@ const paymentsService = {
         finalAmount
       }
     };
+  },
+
+  /** The GST contained in a cart, for the checkout summary. Display only: nothing is saved. */
+  async taxPreview(payload = {}) {
+    const raw = Array.isArray(payload.items) ? payload.items.slice(0, 50) : [];
+    const items = raw
+      .map((i) => ({ productId: String(i?.productId || ''), quantity: Number(i?.quantity), unitPrice: Number(i?.unitPrice) }))
+      .filter((i) => i.quantity > 0 && i.unitPrice >= 0);
+    const settings = await getSettings();
+    if (!settings.gstin || !items.length) return taxSummary({ registered: false, interState: false, taxable: 0, cgst: 0, sgst: 0, igst: 0 });
+    const deliveryFee = Math.max(0, Number(payload.deliveryFee) || 0);
+    const value = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0) + deliveryFee;
+    const discount = Math.min(value, Math.max(0, Number(payload.discount) || 0));
+    const total = Number((value - discount).toFixed(2));
+    return taxSummary(await orderFigures({ items, deliveryFee, discount, total, shippingAddress: { state: String(payload.state || '') } }, settings));
   },
 
   async verify(payload, user) {

@@ -10,9 +10,11 @@ import {
   updateBanner,
   updateFeaturedCategories,
   updateHero,
+  updateLayout,
   updateProductDefaults,
   updateSale,
-  updateVisibility
+  updateVisibility,
+  uploadImage
 } from './site.controller.js';
 
 const siteRoutes = Router();
@@ -27,6 +29,8 @@ siteRoutes.get('/sale', protect, requirePermission('homepage.view'), getSale);
 siteRoutes.patch('/sale', protect, requirePermission('homepage.edit'), updateSale);
 siteRoutes.patch('/visibility', protect, requirePermission('homepage.edit'), updateVisibility);
 siteRoutes.patch('/categories/featured', protect, requirePermission('homepage.edit'), updateFeaturedCategories);
+siteRoutes.patch('/layout', protect, requirePermission('homepage.edit'), updateLayout);
+siteRoutes.post('/images', protect, requirePermission('homepage.edit'), uploadSiteImage, uploadImage);
 siteRoutes.get('/banners', protect, requirePermission('banners.view'), listBanners);
 siteRoutes.post('/banners', protect, requirePermission('banners.edit'), uploadSiteImage, addBanner);
 siteRoutes.patch('/banners/:bannerId', protect, requirePermission('banners.edit'), uploadSiteImage, updateBanner);

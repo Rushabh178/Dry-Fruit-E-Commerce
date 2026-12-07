@@ -83,7 +83,22 @@ export const PERMISSION_SECTIONS = [
       { key: 'accounting.settings', label: 'Business & legal settings: GSTIN, FSSAI and other licences, GST rates, company details, logo, invoice wording' },
       { key: 'accounting.purchases', label: 'Create purchase orders and vendor bills, record payments, upload receipts' },
       { key: 'accounting.journal', label: 'Post and reverse journal entries, manage the chart of accounts, re-post missing entries' },
-      { key: 'accounting.payroll', label: 'Staff and payroll: employees, salaries, payslips, paying salaries and staff deductions (private — salary figures)' }
+      { key: 'accounting.payroll', label: 'Staff and payroll: employees, salaries, payslips, paying salaries and staff deductions (private — salary figures)' },
+      { key: 'accounting.reconcile', label: 'Bank reconciliation: start, change closing day and statement balance, tick, adjust, post, discard (the journal permission also allows this)' },
+      { key: 'accounting.void', label: 'Void a vendor payment entered by mistake (the purchases permission can only void unpaid bills)' },
+      { key: 'accounting.unpost', label: 'Unpost a posted bank reconciliation' },
+      { key: 'accounting.redate', label: 'Toolbox: change the date of a transaction' },
+      { key: 'accounting.delete', label: 'Toolbox: delete a transaction' },
+      { key: 'accounting.audit', label: 'See the change history: who changed, deleted or unposted what, and why' }
+    ]
+  },
+  {
+    key: 'areas',
+    label: 'Delivery areas',
+    description: 'Where we deliver: the PIN codes customers can order to',
+    permissions: [
+      { key: 'areas.view', label: 'View delivery areas and PIN codes' },
+      { key: 'areas.edit', label: 'Add / edit / remove delivery areas and switch the delivery restriction on or off' }
     ]
   },
   {
@@ -172,7 +187,7 @@ export const SYSTEM_GROUPS = [
       'dashboard.view', 'reports.export',
       'orders.view',
       'finance.view', 'payments.view', 'payments.refund',
-      'accounting.view', 'accounting.reports', 'accounting.settings', 'accounting.purchases', 'accounting.journal', 'accounting.payroll'
+      'accounting.view', 'accounting.reports', 'accounting.settings', 'accounting.purchases', 'accounting.journal', 'accounting.payroll', 'accounting.reconcile', 'accounting.void', 'accounting.audit'
     ]
   },
   {

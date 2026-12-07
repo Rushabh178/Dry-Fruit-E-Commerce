@@ -40,6 +40,8 @@ export function accountLines(entries, account, endOfClosingDay) {
         date: entry.date,
         memo: entry.memo,
         sourceType: entry.sourceType,
+        sourceRef: entry.sourceRef,
+        sourceKey: entry.sourceKey,
         paise,
         type: itemType(entry, paise)
       });

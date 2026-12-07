@@ -168,7 +168,9 @@ export function installFake(Model, { unique = [] } = {}) {
     if (!doc && options.upsert) {
       const base = {};
       for (const [k, v] of Object.entries(filter)) if (!isObj(v)) base[k] = v;
-      store.push(clone(new Model({ ...base, ...(update.$setOnInsert || {}) }).toObject()));
+      const created = clone(new Model({ ...base, ...(update.$setOnInsert || {}) }).toObject());
+      store.push(created);
+      applyUpdate(created, update, filter); // a real upsert also applies $set
       return { matchedCount: 0, upsertedCount: 1 };
     }
     if (!doc) return { matchedCount: 0 };

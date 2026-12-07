@@ -61,6 +61,20 @@ export async function updateFeaturedCategories(categories) {
   return response.data?.data || null;
 }
 
+// ─── Admin: Homepage layout ───────────────────────────────────────────────
+
+export async function updateHomepageLayout(payload) {
+  const response = await adminClient.patch('/site/layout', payload);
+  return response.data?.data || null;
+}
+
+export async function uploadHomepageImage(file) {
+  const fd = new FormData();
+  fd.append('image', file);
+  const response = await adminClient.post('/site/images', fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60000 });
+  return response.data?.data?.url || '';
+}
+
 // ─── Admin: Banners ───────────────────────────────────────────────────────
 
 export async function listBanners() {

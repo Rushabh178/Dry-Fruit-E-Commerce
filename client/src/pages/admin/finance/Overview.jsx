@@ -41,11 +41,11 @@ export default function FinanceOverview() {
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Bank" value={inr(o.bank)} />
             <Stat label="Cash in hand" value={inr(o.cash)} />
-            <Stat label="Held by Razorpay" value={inr(o.gateway)} hint="Sales not yet settled to bank" />
+            {o.gateway ? <Stat label="Razorpay Clearing" value={inr(o.gateway)} hint="Not yet moved to the bank account" /> : null}
             <Stat label="Stock value (bought)" value={inr(o.inventory)} />
             <Stat label="Owed to vendors" value={inr(o.billsOwed)} hint={`${o.openBills} open bill${o.openBills === 1 ? '' : 's'}`} tone={o.billsOwed ? 'text-amber-700' : 'text-brand-900'} />
             <Stat label="Overdue to vendors" value={inr(o.billsOverdue)} tone={o.billsOverdue ? 'text-rose-700' : 'text-brand-900'} />
-            <Stat label="Sales" value={inr(o.sales)} hint={`Refunded ${inr(o.refunds)}`} />
+            <Stat label="Sales" value={inr(o.sales)} hint={`Excl. GST · refunded ${inr(o.refunds)} · GST owed ${inr(o.gstPayable)}`} />
             <Stat label="Open purchase orders" value={o.openPurchaseOrders} />
           </div>
           <Card>

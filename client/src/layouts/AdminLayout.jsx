@@ -13,7 +13,7 @@ const NAV_LINKS = [
   { to: '/admin/dashboard', label: 'Dashboard', view: ['dashboard.view'], selfGated: true },
   { to: '/admin/products', label: 'Products', view: ['products.view'], write: ['products.create', 'products.edit', 'products.delete'] },
   { to: '/admin/orders', label: 'Orders', view: ['orders.view'], write: ['orders.update_status', 'orders.assign'] },
-  { to: '/admin/finance', label: 'Finance', view: ['finance.view', 'accounting.view', 'accounting.reports', 'accounting.settings', 'accounting.payroll', 'accounting.journal'], write: ['payments.refund', 'accounting.purchases', 'accounting.journal'], selfGated: true, section: true },
+  { to: '/admin/finance', label: 'Finance', view: ['finance.view', 'accounting.view', 'accounting.reports', 'accounting.settings', 'accounting.payroll', 'accounting.journal', 'accounting.reconcile', 'accounting.unpost', 'accounting.redate', 'accounting.delete', 'accounting.audit'], write: ['payments.refund', 'accounting.purchases', 'accounting.journal', 'accounting.reconcile', 'accounting.unpost', 'accounting.redate', 'accounting.delete'], selfGated: true, section: true },
   { to: '/admin/customers', label: 'Customers', view: ['customers.view'], write: ['customers.manage'], selfGated: true },
   { to: '/admin/coupons', label: 'Coupons', view: ['coupons.view'], write: ['coupons.create', 'coupons.edit', 'coupons.delete'] },
   { to: '/admin/reviews', label: 'Reviews', view: ['reviews.view'], write: ['reviews.moderate'] },
@@ -22,6 +22,7 @@ const NAV_LINKS = [
   { to: '/admin/access', label: 'Access Control', view: ['access.view', 'access.manage'], write: ['access.manage'], selfGated: true },
   { to: '/admin/homepage', label: 'Homepage CMS', view: ['homepage.view'], write: ['homepage.edit'] },
   { to: '/admin/banners', label: 'Banners', view: ['banners.view'], write: ['banners.edit'] },
+  { to: '/admin/delivery-areas', label: 'Delivery areas', view: ['areas.view', 'areas.edit'], write: ['areas.edit'], selfGated: true },
   { to: '/admin/inventory', label: 'Inventory', view: ['inventory.view'], write: ['inventory.update'] }
 ];
 

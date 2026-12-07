@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import AccountTransactions, { TYPE } from '../../../components/finance/AccountTransactions.jsx';
 import BasisToggle from '../../../components/finance/BasisToggle.jsx';
+import ReportSheet, { fig, grand, line, rc, rh, rn, subtotal } from '../../../components/finance/ReportSheet.jsx';
 import usePermissions from '../../../hooks/usePermissions.js';
 import { accounting, downloadReport } from '../../../services/admin/accountingApi.js';
 import { Badge, Btn, Empty, Field, Loading, TableWrap, fmtDate, inr, inputCls, td, th, today, useAction, useLoad } from '../../../components/finance/ui.jsx';
@@ -13,144 +15,259 @@ const TABS = [
   ['aging', 'Payables ageing']
 ];
 
-/** A statement section. With `openingTotal` set, each line shows the balance at the start of the period next to the closing one. */
-function Block({ title, items, total, totalLabel, openingTotal }) {
-  const two = openingTotal !== undefined;
-  return (
-    <div>
-      <h3 className="mb-1 text-sm font-semibold uppercase tracking-[0.1em] text-brand-700">{title}</h3>
-      <table className="w-full text-sm">
-        {two ? <thead><tr className="text-[11px] uppercase tracking-[0.08em] text-stone-500"><th className="text-left font-semibold">&nbsp;</th><th className="text-right font-semibold">Opening</th><th className="pl-3 text-right font-semibold">Closing</th></tr></thead> : null}
-        <tbody>
-          {items.length === 0 ? <tr><td className="py-1 text-stone-500">Nothing</td></tr> : items.map((i) => (
-            <tr key={i.code + i.name} className="border-b border-brand-50">
-              <td className="py-1.5 pr-2">{i.code ? <Link className="text-brand-700 hover:underline" to="/admin/finance/ledger">{i.code} · {i.name}</Link> : i.name}</td>
-              {two ? <td className="py-1.5 text-right text-stone-600">{inr(i.opening)}</td> : null}
-              <td className={`py-1.5 text-right ${two ? 'pl-3' : ''}`}>{inr(i.amount)}</td>
-            </tr>
-          ))}
-          <tr className="font-semibold"><td className="pt-2">{totalLabel || `Total ${title.toLowerCase()}`}</td>{two ? <td className="pt-2 text-right">{inr(openingTotal)}</td> : null}<td className={`pt-2 text-right ${two ? 'pl-3' : ''}`}>{inr(total)}</td></tr>
-        </tbody>
-      </table>
-    </div>
-  );
+/** Loads a report and covers the loading / failed states, so each report only has to draw itself. */
+function Loaded({ q, children }) {
+  if (q.loading && !q.data) return <Loading />;
+  if (!q.data) return <Empty>{q.error || 'Could not load.'}</Empty>;
+  return children(q.data);
 }
 
 function Verdict({ ok, children }) {
   return <p className={`rounded-xl px-3 py-2 text-sm ${ok ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>{ok ? '✓ ' : '✗ '}{children}</p>;
 }
 
+/** A figure that opens the transactions behind it. */
+function Drill({ account, value, onPick }) {
+  if (!value) return fig(value);
+  if (!account.code || account.type === 'unknown') return fig(value);
+  return (
+    <button type="button" onClick={() => onPick(account)} aria-label={`Show transactions for ${account.name}`} className="tabular-nums text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900">
+      {fig(value)}
+    </button>
+  );
+}
+
+/** One line per account: beginning balance, movement, ending balance. Used by the trial balance and the concise ledger. */
+function BalancesTable({ rows, totals, onPick }) {
+  return (
+    <table className="min-w-full">
+      <thead>
+        <tr>
+          <th className={`${rh} text-left`}>Code</th><th className={`${rh} text-left`}>Account</th>
+          {['Beginning balance', 'Debit', 'Credit', 'Ending balance'].map((label) => <th key={label} className={`${rh} text-right`}>{label}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.code} className={line}>
+            <td className={`${rc} font-mono text-xs text-stone-500`}>{r.code}</td><td className={rc}>{r.name}</td>
+            <td className={rn}>{fig(r.beginning)}</td>
+            <td className={rn}><Drill account={r} value={r.debit} onPick={onPick} /></td>
+            <td className={rn}><Drill account={r} value={r.credit} onPick={onPick} /></td>
+            <td className={`${rn} font-medium`}>{fig(r.ending)}</td>
+          </tr>
+        ))}
+        <tr className={grand}>
+          <td className={rc} colSpan="2">Total</td>
+          <td className={rn}>{fig(totals.beginning)}</td><td className={rn}>{fig(totals.debit)}</td><td className={rn}>{fig(totals.credit)}</td><td className={rn}>{fig(totals.ending)}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
 function TrialBalance({ from, asOf, basis }) {
   const q = useLoad(() => accounting.trialBalance({ from, asOf, basis }), [from, asOf, basis]);
-  const d = q.data;
-  if (q.loading && !d) return <Loading />;
-  if (!d) return <Empty>Could not load.</Empty>;
+  const [picked, setPicked] = useState(null);
   return (
-    <div className="space-y-3">
-      <Verdict ok={d.balanced}>{d.balanced ? `Debits and credits both total ${inr(d.totalDebit)}.` : `Out of balance by ${inr(d.difference)} — open Health check.`}</Verdict>
-      <TableWrap>
-        <table className="min-w-full">
-          <thead className="bg-brand-50/70">
-            <tr>
-              <th className={th} rowSpan="2">Code</th><th className={th} rowSpan="2">Account</th>
-              <th className={`${th} border-l border-brand-100 text-center`} colSpan="2">Opening (brought forward)</th>
-              <th className={`${th} border-l border-brand-100 text-center`} colSpan="2">Period movement</th>
-              <th className={`${th} border-l border-brand-100 text-center`} colSpan="2">Closing (carried forward)</th>
-            </tr>
-            <tr>
-              {['Debit', 'Credit', 'Debit', 'Credit', 'Debit', 'Credit'].map((label, i) => <th key={i} className={`${th} text-right ${i % 2 === 0 ? 'border-l border-brand-100' : ''}`}>{label}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {d.rows.map((r) => (
-              <tr key={r.code} className="border-t border-brand-100">
-                <td className={`${td} font-mono`}>{r.code}</td><td className={td}>{r.name}</td>
-                {[r.openingDebit, r.openingCredit, r.periodDebit, r.periodCredit, r.debit, r.credit].map((v, i) => <td key={i} className={`${td} text-right ${i % 2 === 0 ? 'border-l border-brand-100' : ''}`}>{v ? inr(v) : ''}</td>)}
+    <Loaded q={q}>
+      {(d) => (
+        <div className="space-y-3">
+          <Verdict ok={d.balanced}>{d.balanced ? 'Debits and credits are equal.' : `Out of balance by ${inr(d.difference)} — open Health check.`}</Verdict>
+          <ReportSheet company={d.company} title="Trial balance" period={`${fmtDate(from)} to ${fmtDate(asOf)}`} basis={basis} footer="Debit balances are positive; credit balances are in brackets. Click a debit or credit amount to see its transactions.">
+            <BalancesTable
+              rows={d.rows.map((r) => ({ ...r, beginning: r.opening, debit: r.periodDebit, credit: r.periodCredit, ending: r.closing }))}
+              totals={{ beginning: d.totalOpening, debit: d.totalPeriodDebit, credit: d.totalPeriodCredit, ending: d.totalClosing }}
+              onPick={setPicked}
+            />
+          </ReportSheet>
+          {picked ? <AccountTransactions code={picked.code} name={picked.name} from={from} to={asOf} basis={basis} onClose={() => setPicked(null)} /> : null}
+        </div>
+      )}
+    </Loaded>
+  );
+}
+
+/** Headline figures at the top of a statement. */
+function Headline({ items }) {
+  return (
+    <dl className="mb-5 grid divide-y divide-stone-200 rounded-lg border border-stone-200 bg-stone-50 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      {items.map(([label, value, tone = 'text-stone-900']) => (
+        <div key={label} className="px-4 py-3">
+          <dt className="text-[11px] font-semibold uppercase tracking-[0.1em] text-stone-500">{label}</dt>
+          <dd className={`mt-0.5 text-lg font-semibold tabular-nums ${tone}`}>{value < 0 ? `(₹${fig(-value)})` : `₹${value ? fig(value) : '0.00'}`}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * A statement read top to bottom: every section sits in the same table, so the figures line up in one column.
+ * `columns` names the figure columns and `values` picks them from a line or a section.
+ */
+function Statement({ columns, sections, totals, onPick }) {
+  const span = columns.length + 1;
+  return (
+    <table className="w-full">
+      <thead>
+        <tr><th className={`${rh} text-left`}>Account</th>{columns.map((c) => <th key={c} className={`${rh} text-right`}>{c}</th>)}</tr>
+      </thead>
+      <tbody>
+        {sections.map((s) => (
+          <Fragment key={s.title}>
+            <tr><td colSpan={span} className="px-3 pb-1 pt-4 text-xs font-bold uppercase tracking-[0.14em] text-brand-800">{s.title}</td></tr>
+            {s.items.length === 0 ? <tr className={line}><td colSpan={span} className={`${rc} text-stone-500 sm:pl-7`}>Nothing in this period</td></tr> : null}
+            {s.items.map((item) => (
+              <tr key={item.code + item.name} className={line}>
+                <td className={`${rc} sm:pl-7`}>
+                  {item.code ? (
+                    <button type="button" onClick={() => onPick(item)} className="text-left hover:text-brand-700 hover:underline">
+                      <span className="mr-2 hidden font-mono text-xs text-stone-400 sm:inline">{item.code}</span>{item.name}
+                    </button>
+                  ) : item.name}
+                </td>
+                {item.values.map((v, i) => <td key={columns[i]} className={rn}>{fig(v)}</td>)}
               </tr>
             ))}
-            <tr className="border-t-2 border-brand-200 bg-brand-50/60 font-semibold">
-              <td className={td} colSpan="2">Total</td>
-              {[d.totalOpeningDebit, d.totalOpeningCredit, d.totalPeriodDebit, d.totalPeriodCredit, d.totalDebit, d.totalCredit].map((v, i) => <td key={i} className={`${td} text-right ${i % 2 === 0 ? 'border-l border-brand-100' : ''}`}>{inr(v)}</td>)}
-            </tr>
-          </tbody>
-        </table>
-      </TableWrap>
-    </div>
+            <tr className={subtotal}><td className={rc}>{s.totalLabel}</td>{s.values.map((v, i) => <td key={columns[i]} className={rn}>{fig(v)}</td>)}</tr>
+          </Fragment>
+        ))}
+        {totals.map(([label, values]) => (
+          <tr key={label} className={grand}><td className={rc}>{label}</td>{values.map((v, i) => <td key={columns[i]} className={rn}>{fig(v)}</td>)}</tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
 function BalanceSheet({ from, asOf, basis }) {
   const q = useLoad(() => accounting.balanceSheet({ from, asOf, basis }), [from, asOf, basis]);
-  const d = q.data;
-  if (q.loading && !d) return <Loading />;
-  if (!d) return <Empty>Could not load.</Empty>;
+  const [picked, setPicked] = useState(null);
   return (
-    <div className="space-y-3">
-      <Verdict ok={d.balanced}>{d.balanced ? 'Assets equal liabilities plus equity.' : `Assets and liabilities + equity differ by ${inr(d.difference)} — open Health check.`}</Verdict>
-      <div className="grid gap-5 rounded-2xl border border-brand-100 bg-white p-4 md:grid-cols-2">
-        <Block title="Assets" items={d.assets.items} total={d.assets.total} openingTotal={d.assets.openingTotal} totalLabel="Total assets" />
-        <div className="space-y-5">
-          <Block title="Liabilities" items={d.liabilities.items} total={d.liabilities.total} openingTotal={d.liabilities.openingTotal} />
-          <Block title="Equity" items={d.equity.items} total={d.equity.total} openingTotal={d.equity.openingTotal} />
-          <p className="flex justify-between border-t-2 border-brand-200 pt-2 text-sm font-semibold"><span>Liabilities + equity</span><span>{d.hasOpening ? `${inr(d.openingTotalLiabilitiesAndEquity)} → ` : ''}{inr(d.totalLiabilitiesAndEquity)}</span></p>
-        </div>
-      </div>
-    </div>
+    <Loaded q={q}>
+      {(d) => {
+        const two = d.hasOpening;
+        const pick = (now, then) => (two ? [then, now] : [now]);
+        const section = (title, part, totalLabel) => ({
+          title,
+          totalLabel,
+          items: part.items.map((i) => ({ ...i, values: pick(i.amount, i.opening) })),
+          values: pick(part.total, part.openingTotal)
+        });
+        return (
+          <div className="space-y-3">
+            <Verdict ok={d.balanced}>{d.balanced ? 'Assets equal liabilities plus equity.' : `Assets and liabilities + equity differ by ${inr(d.difference)} — open Health check.`}</Verdict>
+            <ReportSheet narrow company={d.company} title="Balance sheet" period={`As at ${fmtDate(asOf)}`} basis={basis} footer="Click an account to see its transactions.">
+              <Headline items={[['Total assets', d.assets.total], ['Total liabilities', d.liabilities.total], ['Total equity', d.equity.total]]} />
+              <Statement
+                columns={two ? ['Beginning balance', 'Ending balance'] : ['Balance']}
+                sections={[section('Assets', d.assets, 'Total assets'), section('Liabilities', d.liabilities, 'Total liabilities'), section('Equity', d.equity, 'Total equity')]}
+                totals={[['Total liabilities + equity', pick(d.totalLiabilitiesAndEquity, d.openingTotalLiabilitiesAndEquity)]]}
+                onPick={setPicked}
+              />
+            </ReportSheet>
+            {picked ? <AccountTransactions code={picked.code} name={picked.name} from={from} to={asOf} basis={basis} onClose={() => setPicked(null)} /> : null}
+          </div>
+        );
+      }}
+    </Loaded>
   );
 }
 
 function ProfitLoss({ from, to, basis }) {
   const q = useLoad(() => accounting.profitLoss({ from, to, basis }), [from, to, basis]);
-  const d = q.data;
-  if (q.loading && !d) return <Loading />;
-  if (!d) return <Empty>Could not load.</Empty>;
+  const [picked, setPicked] = useState(null);
   return (
-    <div className="space-y-3">
-      <div className="grid gap-5 rounded-2xl border border-brand-100 bg-white p-4 md:grid-cols-2">
-        <Block title="Income" items={d.income.items} total={d.income.total} totalLabel="Net income (after refunds)" />
-        <Block title="Expenses" items={d.expenses.items} total={d.expenses.total} />
-      </div>
-      <p className={`rounded-xl px-3 py-3 text-base font-semibold ${d.netProfit >= 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
-        {d.netProfit >= 0 ? 'Net profit' : 'Net loss'}: {inr(d.netProfit)}
-      </p>
-      <p className="text-xs text-stone-500">Stock bought for resale sits on the balance sheet as inventory; only operating costs count as expenses here.</p>
-    </div>
+    <Loaded q={q}>
+      {(d) => {
+        const result = d.netProfit >= 0 ? 'Net profit' : 'Net loss';
+        const section = (title, part, totalLabel) => ({ title, totalLabel, items: part.items.map((i) => ({ ...i, values: [i.amount] })), values: [part.total] });
+        return (
+          <div className="space-y-3">
+            <ReportSheet narrow company={d.company} title="Profit & loss" period={`${fmtDate(from)} to ${fmtDate(to)}`} basis={basis} footer="Stock bought for resale sits on the balance sheet as inventory; only operating costs count as expenses here. Click an account to see its transactions.">
+              <Headline items={[['Net income', d.income.total], ['Total expenses', d.expenses.total], [result, d.netProfit, d.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700']]} />
+              <Statement
+                columns={['Amount']}
+                sections={[section('Income', d.income, 'Net income (after refunds)'), section('Expenses', d.expenses, 'Total expenses')]}
+                totals={[[result, [d.netProfit]]]}
+                onPick={setPicked}
+              />
+            </ReportSheet>
+            {picked ? <AccountTransactions code={picked.code} name={picked.name} from={from} to={to} basis={basis} onClose={() => setPicked(null)} /> : null}
+          </div>
+        );
+      }}
+    </Loaded>
   );
 }
 
-function GeneralLedger({ from, to, basis }) {
-  const q = useLoad(() => accounting.generalLedger({ from, to, basis }), [from, to, basis]);
-  const d = q.data;
-  if (q.loading && !d) return <Loading />;
-  if (!d) return <Empty>Could not load.</Empty>;
-  if (!d.accounts.length) return <Empty>No postings in this period.</Empty>;
+function LedgerDetail({ accounts, totals }) {
   return (
-    <div className="space-y-2">
-      <p className="text-xs text-stone-500">Each account starts with its balance brought forward from before {fmtDate(from)} and ends with the balance carried forward at {fmtDate(to)}. Open an account to see every posting.</p>
-      {d.accounts.map((a) => (
-        <details key={a.code} className="rounded-2xl border border-brand-100 bg-white">
-          <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-2 px-4 py-3 text-sm">
-            <span className="font-semibold text-brand-900">{a.code} · {a.name}</span>
-            <span className="text-stone-600">{inr(a.opening)} <span aria-hidden>→</span> <strong className="text-brand-900">{inr(a.closing)}</strong></span>
-          </summary>
-          <TableWrap>
-            <table className="min-w-full">
-              <thead className="bg-brand-50/70"><tr><th className={th}>Date</th><th className={th}>Entry</th><th className={th}>Description</th><th className={`${th} text-right`}>Debit</th><th className={`${th} text-right`}>Credit</th><th className={`${th} text-right`}>Balance</th></tr></thead>
-              <tbody>
-                <tr className="border-t border-brand-100 bg-stone-50"><td className={td} colSpan="5">Balance brought forward</td><td className={`${td} text-right font-semibold`}>{inr(a.opening)}</td></tr>
-                {a.rows.map((r, i) => (
-                  <tr key={`${r.entryId}-${i}`} className="border-t border-brand-100">
-                    <td className={`${td} whitespace-nowrap`}>{fmtDate(r.date)}</td><td className={`${td} font-mono`}>#{r.entryNo}</td><td className={td}>{r.memo}</td>
-                    <td className={`${td} text-right`}>{r.debit ? inr(r.debit) : ''}</td><td className={`${td} text-right`}>{r.credit ? inr(r.credit) : ''}</td><td className={`${td} text-right`}>{inr(r.balance)}</td>
-                  </tr>
-                ))}
-                <tr className="border-t-2 border-brand-200 bg-brand-50/60 font-semibold"><td className={td} colSpan="3">Total movement</td><td className={`${td} text-right`}>{inr(a.totalDebit)}</td><td className={`${td} text-right`}>{inr(a.totalCredit)}</td><td className={td}></td></tr>
-                <tr className="border-t border-brand-200 bg-brand-100/60 font-semibold"><td className={td} colSpan="5">Balance carried forward</td><td className={`${td} text-right`}>{inr(a.closing)}</td></tr>
-              </tbody>
-            </table>
-          </TableWrap>
-        </details>
+    <table className="min-w-full">
+      <thead>
+        <tr>
+          {['Date', 'Entry', 'Type', 'Reference', 'Description'].map((h) => <th key={h} className={`${rh} text-left`}>{h}</th>)}
+          {['Debit', 'Credit', 'Balance'].map((h) => <th key={h} className={`${rh} text-right`}>{h}</th>)}
+        </tr>
+      </thead>
+      {accounts.map((a) => (
+        <tbody key={a.code}>
+          <tr><td colSpan="8" className="border-b border-stone-300 px-3 pb-1.5 pt-5 text-sm font-bold text-brand-900"><span className="mr-2 font-mono">{a.code}</span>{a.name}</td></tr>
+          <tr className={`${line} text-stone-500`}><td className={rc} colSpan="7">Beginning balance</td><td className={rn}>{fig(a.beginning)}</td></tr>
+          {a.rows.map((r, i) => (
+            <tr key={`${r.entryId}-${i}`} className={line}>
+              <td className={`${rc} whitespace-nowrap`}>{fmtDate(r.date)}</td>
+              <td className={`${rc} font-mono text-xs`}>#{r.entryNo}</td>
+              <td className={`${rc} whitespace-nowrap`}>{TYPE[r.sourceType] || r.sourceType}</td>
+              <td className={`${rc} whitespace-nowrap font-mono text-xs`}>{r.reference || '—'}</td>
+              <td className={`${rc} min-w-[14rem]`}>{r.memo}{r.note ? <span className="block text-xs text-stone-500">{r.note}</span> : null}</td>
+              <td className={rn}>{r.debit ? fig(r.debit) : ''}</td>
+              <td className={rn}>{r.credit ? fig(r.credit) : ''}</td>
+              <td className={rn}>{fig(r.running)}</td>
+            </tr>
+          ))}
+          <tr className={subtotal}>
+            <td className={rc} colSpan="5">Total {a.name} · ending balance</td>
+            <td className={rn}>{fig(a.totalDebit)}</td><td className={rn}>{fig(a.totalCredit)}</td><td className={rn}>{fig(a.ending)}</td>
+          </tr>
+        </tbody>
       ))}
+      <tbody>
+        <tr><td colSpan="8" className="h-4" /></tr>
+        <tr className={grand}><td className={rc} colSpan="5">Grand total</td><td className={rn}>{fig(totals.debit)}</td><td className={rn}>{fig(totals.credit)}</td><td className={rn} /></tr>
+      </tbody>
+    </table>
+  );
+}
+
+const LEDGER_VIEWS = [['detail', 'Detail'], ['concise', 'Concise']];
+
+function GeneralLedger({ from, to, basis, view, onView }) {
+  const q = useLoad(() => accounting.generalLedger({ from, to, basis }), [from, to, basis]);
+  const [picked, setPicked] = useState(null);
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3 no-print">
+        <div role="group" aria-label="Ledger view" className="inline-flex rounded-xl border border-brand-200 bg-white p-1">
+          {LEDGER_VIEWS.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={view === key} onClick={() => onView(key)} className={`rounded-lg px-4 py-1.5 text-sm ${view === key ? 'bg-brand-800 font-semibold text-white' : 'text-brand-700'}`}>{label}</button>
+          ))}
+        </div>
+        <p className="text-xs text-stone-500">{view === 'detail' ? 'Every transaction, account by account.' : 'One line per account: balances and totals only.'}</p>
+      </div>
+      <Loaded q={q}>
+        {(d) =>
+          !d.accounts.length ? <Empty>No postings in this period.</Empty> : (
+            <ReportSheet company={d.company} title={`General ledger — ${view === 'detail' ? 'detail' : 'concise'}`} period={`${fmtDate(from)} to ${fmtDate(to)}`} basis={basis} footer="Debit balances are positive; credit balances are in brackets.">
+              {view === 'detail' ? <LedgerDetail accounts={d.accounts} totals={d.totals} /> : (
+                <BalancesTable rows={d.accounts.map((a) => ({ ...a, debit: a.totalDebit, credit: a.totalCredit }))} totals={d.totals} onPick={setPicked} />
+              )}
+            </ReportSheet>
+          )
+        }
+      </Loaded>
+      {picked ? <AccountTransactions code={picked.code} name={picked.name} from={from} to={to} basis={basis} onClose={() => setPicked(null)} /> : null}
     </div>
   );
 }
@@ -239,6 +356,7 @@ export default function ReportsPage() {
   const [mFrom, setMFrom] = useState(monthNow());
   const [mTo, setMTo] = useState(monthNow());
   const [busy, act] = useAction();
+  const [ledgerView, setLedgerView] = useState('detail');
 
   const [from, to] = useMemo(() => {
     if (kind === 'custom') return [cFrom, cTo];
@@ -249,7 +367,7 @@ export default function ReportsPage() {
   const isPl = tab === 'pl';
 
   const exportAs = (format, report) =>
-    act(() => downloadReport({ report, format, basis, from, to, asOf: to }), 'Download started.');
+    act(() => downloadReport({ report, format, basis, from, to, asOf: to, view: ledgerView }), 'Download started.');
 
   return (
     <section className="space-y-4">
@@ -299,7 +417,7 @@ export default function ReportsPage() {
         ))}
       </div>
 
-      {bad ? <Empty>Pick a start date that is on or before the end date.</Empty> : tab === 'trial' ? <TrialBalance from={from} asOf={to} basis={basis} /> : tab === 'balance' ? <BalanceSheet from={from} asOf={to} basis={basis} /> : isPl ? <ProfitLoss from={from} to={to} basis={basis} /> : tab === 'ledger' ? <GeneralLedger from={from} to={to} basis={basis} /> : (
+      {bad ? <Empty>Pick a start date that is on or before the end date.</Empty> : tab === 'trial' ? <TrialBalance from={from} asOf={to} basis={basis} /> : tab === 'balance' ? <BalanceSheet from={from} asOf={to} basis={basis} /> : isPl ? <ProfitLoss from={from} to={to} basis={basis} /> : tab === 'ledger' ? <GeneralLedger from={from} to={to} basis={basis} view={ledgerView} onView={setLedgerView} /> : (
         <>
           <p className="text-xs text-stone-500">Payables are what you owe vendors, so this report is always shown from the accrual book, as of today.</p>
           <Aging />

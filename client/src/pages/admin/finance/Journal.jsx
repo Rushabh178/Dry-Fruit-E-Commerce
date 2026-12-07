@@ -106,7 +106,7 @@ export default function JournalPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-brand-900">Journal</h1>
-          <p className="text-sm text-stone-600">Every entry in the books, newest first. Entries are never edited — mistakes are reversed.</p>
+          <p className="text-sm text-stone-600">Every entry in the books, newest first. Mistakes are reversed; changing a date or deleting is done in the Toolbox.</p>
         </div>
         {canPost ? <Btn onClick={() => setCreating(true)}>+ New entry</Btn> : null}
       </div>

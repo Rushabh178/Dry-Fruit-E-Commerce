@@ -2,24 +2,27 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { fadeUp, staggerContainer } from '../components/motion/animations.js';
+import CategoriesEditor from '../components/admin/homepage/CategoriesEditor.jsx';
+import FeaturedEditor from '../components/admin/homepage/FeaturedEditor.jsx';
+import HeroEditor from '../components/admin/homepage/HeroEditor.jsx';
+import OffersEditor from '../components/admin/homepage/OffersEditor.jsx';
+import { OrderButtons, SectionCard, errText, move } from '../components/admin/homepage/shared.jsx';
+import { listProducts } from '../services/products/productsApi.js';
 import {
   getHomepageSettings,
-  updateHeroSettings,
+  updateHomepageLayout,
   updateSaleSettings,
   updateVisibilitySettings
 } from '../services/site/siteApi.js';
 
-function SectionCard({ title, children }) {
-  return (
-    <motion.section
-      variants={fadeUp}
-      className="rounded-[24px] border border-white/80 bg-white/90 p-5 shadow-premium"
-    >
-      <h3 className="mb-4 text-xl font-semibold text-brand-900">{title}</h3>
-      {children}
-    </motion.section>
-  );
-}
+const SECTIONS = {
+  hero: 'Hero Banner',
+  categories: 'Luxury Categories',
+  featuredProducts: 'Featured Products',
+  offers: 'Offer Cards',
+  testimonials: 'Customer Testimonials'
+};
+const ALL_VISIBLE = { hero: true, featuredProducts: true, offers: true, testimonials: true, categories: true };
 
 function ToggleRow({ label, checked, onChange }) {
   return (
@@ -46,35 +49,24 @@ function ToggleRow({ label, checked, onChange }) {
 
 function AdminHomepagePage() {
   const [settings, setSettings] = useState(null);
+  const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-
-  const [heroForm, setHeroForm] = useState({ title: '', subtitle: '', ctaText: '', secondaryCtaText: '' });
-  const [heroImage, setHeroImage] = useState(null);
-  const [heroSaving, setHeroSaving] = useState(false);
 
   const [saleForm, setSaleForm] = useState({ isActive: false, title: '', discount: 0, startDate: '', endDate: '' });
   const [saleSaving, setSaleSaving] = useState(false);
 
-  const [visibility, setVisibility] = useState({ hero: true, featuredProducts: true, offers: true, testimonials: true, categories: true });
-  const [visibilitySaving, setVisibilitySaving] = useState(false);
+  const [visibility, setVisibility] = useState(ALL_VISIBLE);
+  const [order, setOrder] = useState(Object.keys(SECTIONS));
+  const [arranging, setArranging] = useState(false);
 
   useEffect(() => {
     let mounted = true;
     setIsLoading(true);
-    getHomepageSettings()
-      .then((data) => {
+    Promise.all([getHomepageSettings(), listProducts().catch(() => [])])
+      .then(([data, productList]) => {
         if (!mounted) return;
         setSettings(data);
-
-        if (data?.hero) {
-          setHeroForm({
-            title: data.hero.title || '',
-            subtitle: data.hero.subtitle || '',
-            ctaText: data.hero.ctaText || '',
-            secondaryCtaText: data.hero.secondaryCtaText || ''
-          });
-        }
-
+        setProducts(Array.isArray(productList) ? productList : []);
         if (data?.sale) {
           setSaleForm({
             isActive: Boolean(data.sale.isActive),
@@ -84,10 +76,8 @@ function AdminHomepagePage() {
             endDate: data.sale.endDate ? data.sale.endDate.slice(0, 10) : ''
           });
         }
-
-        if (data?.visibility) {
-          setVisibility({ ...{ hero: true, featuredProducts: true, offers: true, testimonials: true, categories: true }, ...data.visibility });
-        }
+        if (data?.visibility) setVisibility({ ...ALL_VISIBLE, ...data.visibility });
+        if (data?.sectionOrder?.length) setOrder(data.sectionOrder.filter((k) => SECTIONS[k]));
       })
       .catch(() => toast.error('Could not load site settings.'))
       .finally(() => {
@@ -99,35 +89,14 @@ function AdminHomepagePage() {
     };
   }, []);
 
-  const handleHeroSubmit = async (e) => {
-    e.preventDefault();
-    setHeroSaving(true);
-    try {
-      const fd = new FormData();
-      fd.append('title', heroForm.title);
-      fd.append('subtitle', heroForm.subtitle);
-      fd.append('ctaText', heroForm.ctaText);
-      fd.append('secondaryCtaText', heroForm.secondaryCtaText);
-      if (heroImage) fd.append('image', heroImage);
-      const updated = await updateHeroSettings(fd);
-      setSettings((s) => ({ ...s, hero: updated?.hero }));
-      toast.success('Hero settings saved.');
-    } catch {
-      toast.error('Could not save hero settings.');
-    } finally {
-      setHeroSaving(false);
-    }
-  };
-
   const handleSaleSubmit = async (e) => {
     e.preventDefault();
     setSaleSaving(true);
     try {
-      const updated = await updateSaleSettings(saleForm);
-      setSettings((s) => ({ ...s, sale: updated?.sale }));
+      await updateSaleSettings(saleForm);
       toast.success('Sale settings saved.');
-    } catch {
-      toast.error('Could not save sale settings.');
+    } catch (error) {
+      toast.error(errText(error, 'Could not save sale settings.'));
     } finally {
       setSaleSaving(false);
     }
@@ -137,15 +106,30 @@ function AdminHomepagePage() {
     const previous = visibility;
     const next = { ...visibility, [field]: value };
     setVisibility(next);
-    setVisibilitySaving(true);
+    setArranging(true);
     try {
       await updateVisibilitySettings(next);
-      toast.success(`${field} visibility updated.`);
-    } catch {
+      toast.success(`${SECTIONS[field]} ${value ? 'shown' : 'hidden'}.`);
+    } catch (error) {
       setVisibility(previous);
-      toast.error('Could not update visibility.');
+      toast.error(errText(error, 'Could not update visibility.'));
     } finally {
-      setVisibilitySaving(false);
+      setArranging(false);
+    }
+  };
+
+  const handleMove = async (index, step) => {
+    const previous = order;
+    const next = move(order, index, step);
+    setOrder(next);
+    setArranging(true);
+    try {
+      await updateHomepageLayout({ sectionOrder: next });
+    } catch (error) {
+      setOrder(previous);
+      toast.error(errText(error, 'Could not change the order.'));
+    } finally {
+      setArranging(false);
     }
   };
 
@@ -159,51 +143,32 @@ function AdminHomepagePage() {
     );
   }
 
+  // Never show empty editors after a failed load: saving them would wipe the homepage.
+  if (!settings) return <p className="py-10 text-center text-sm text-stone-500">Could not load the homepage settings. Refresh to try again.</p>;
+
   return (
     <motion.div className="space-y-6 pb-20" variants={staggerContainer} initial="hidden" animate="show">
       <motion.h2 variants={fadeUp} className="text-3xl font-semibold text-brand-900">
         Homepage CMS
       </motion.h2>
 
-      <SectionCard title="Hero Section">
-        <form onSubmit={handleHeroSubmit} className="space-y-3">
-          {[
-            { field: 'title', label: 'Hero Title' },
-            { field: 'subtitle', label: 'Subtitle' },
-            { field: 'ctaText', label: 'CTA Button Text' },
-            { field: 'secondaryCtaText', label: 'Secondary CTA Text' }
-          ].map(({ field, label }) => (
-            <label key={field} className="block space-y-1 text-sm font-medium text-stone-700">
-              <span>{label}</span>
-              <input
-                type="text"
-                value={heroForm[field]}
-                onChange={(e) => setHeroForm((f) => ({ ...f, [field]: e.target.value }))}
-                className="h-11 w-full rounded-2xl border border-brand-200 bg-brand-50/70 px-3 text-sm text-brand-900 outline-none"
-              />
-            </label>
-          ))}
-          <label className="block space-y-1 text-sm font-medium text-stone-700">
-            <span>Hero Image</span>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => setHeroImage(e.target.files?.[0] || null)}
-              className="block w-full text-sm"
-            />
-            {settings?.hero?.image && !heroImage && (
-              <img src={settings.hero.image} alt="Current hero" className="mt-2 h-24 w-40 rounded-xl border border-brand-100 object-cover" />
-            )}
-          </label>
-          <button
-            type="submit"
-            disabled={heroSaving}
-            className="rounded-full bg-brand-800 px-5 py-2 text-sm font-semibold text-white disabled:opacity-60"
-          >
-            {heroSaving ? 'Saving...' : 'Save Hero'}
-          </button>
-        </form>
+      <SectionCard title="Page order and visibility" hint="The sections appear on the homepage from top to bottom in this order. Changes here are saved straight away.">
+        {order.map((key, index) => (
+          <div key={key} className="flex items-center gap-3">
+            <span className="w-5 text-center text-sm font-bold text-brand-800">{index + 1}</span>
+            <div className="flex-1">
+              <ToggleRow label={SECTIONS[key]} checked={visibility[key]} onChange={(v) => handleVisibilityChange(key, v)} />
+            </div>
+            <OrderButtons index={index} count={order.length} name={SECTIONS[key]} onMove={(step) => handleMove(index, step)} />
+          </div>
+        ))}
+        {arranging ? <p className="text-xs text-brand-700">Saving…</p> : null}
       </SectionCard>
+
+      <HeroEditor settings={settings} />
+      <CategoriesEditor settings={settings} products={products} />
+      <FeaturedEditor settings={settings} products={products} />
+      <OffersEditor settings={settings} />
 
       <SectionCard title="Sale Control">
         <form onSubmit={handleSaleSubmit} className="space-y-3">
@@ -263,25 +228,6 @@ function AdminHomepagePage() {
         </form>
       </SectionCard>
 
-      <SectionCard title="Feature Visibility">
-        {visibilitySaving && <p className="mb-2 text-xs text-brand-700">Saving...</p>}
-        <div className="space-y-2">
-          {[
-            { key: 'hero', label: 'Hero Banner' },
-            { key: 'featuredProducts', label: 'Featured Products' },
-            { key: 'offers', label: 'Offer Cards' },
-            { key: 'testimonials', label: 'Customer Testimonials' },
-            { key: 'categories', label: 'Luxury Categories' }
-          ].map(({ key, label }) => (
-            <ToggleRow
-              key={key}
-              label={label}
-              checked={visibility[key]}
-              onChange={(v) => handleVisibilityChange(key, v)}
-            />
-          ))}
-        </div>
-      </SectionCard>
     </motion.div>
   );
 }

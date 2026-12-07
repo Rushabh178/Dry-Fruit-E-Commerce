@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
+import Order from '../orders/orders.model.js';
 import Payment from '../payments/payments.model.js';
-import { Account, Bill, Counter, FinanceDocument, FinanceSettings, JournalEntry, PurchaseOrder, Vendor } from './accounting.models.js';
+import { Account, Bill, Counter, FinanceDocument, FinanceSettings, Invoice, JournalEntry, PurchaseOrder, Vendor, BankReconciliation, FinanceAudit } from './accounting.models.js';
+import { orderFigures } from './order-tax.js';
 import { ALLOWED_UPLOAD_TYPES, buildBillPdf, buildPurchaseOrderPdf, buildVoucherPdf, readDocumentFile, saveDocument } from './documents.js';
 import { FSSAI_PATTERN, GSTIN_PATTERN, PAN_PATTERN } from './gst.math.js';
 import { REPORTS, buildCsv, buildPdf } from './reports.output.js';
@@ -11,6 +13,7 @@ import {
   balanceSheetWithOpening,
   fromPaise,
   generalLedger,
+  ledgerTotals,
   naturalBalance,
   normalOf,
   payablesAging,
@@ -39,6 +42,9 @@ export const SYSTEM_ACCOUNTS = [
   { code: '2000', name: 'Accounts Payable (Vendors)', type: 'liability' },
   { code: '2100', name: 'Salaries Payable', type: 'liability' },
   { code: '2110', name: 'Staff Deductions Payable (PF / ESI / TDS)', type: 'liability' },
+  { code: '2200', name: 'GST Payable - CGST', type: 'liability' },
+  { code: '2210', name: 'GST Payable - SGST', type: 'liability' },
+  { code: '2220', name: 'GST Payable - IGST', type: 'liability' },
   { code: '3000', name: "Owner's Capital", type: 'equity' },
   { code: '4000', name: 'Sales Revenue', type: 'income' },
   { code: '4100', name: 'Refunds to Customers', type: 'income' }, // a debit balance: it reduces income
@@ -56,7 +62,7 @@ export const SYSTEM_ACCOUNTS = [
   { code: '5370', name: 'Professional Fees (Accountant, Legal)', type: 'expense' },
   { code: '5380', name: 'Bank Charges', type: 'expense' }
 ];
-export const CODE = { cash: '1000', bank: '1010', gateway: '1100', inventory: '1200', payable: '2000', wagesPayable: '2100', deductionsPayable: '2110', sales: '4000', refunds: '4100', salaries: '5300' };
+export const CODE = { cash: '1000', bank: '1010', gateway: '1100', inventory: '1200', payable: '2000', wagesPayable: '2100', deductionsPayable: '2110', cgst: '2200', sgst: '2210', igst: '2220', sales: '4000', refunds: '4100', salaries: '5300' };
 
 let accountsReady = false;
 let lastSync = 0;
@@ -138,10 +144,10 @@ export async function postEntry({ date, memo, lines, sourceType = 'manual', sour
 }
 
 /** Fixes a mistake without rewriting history: posts the mirror image and links the two. */
-export async function reverseEntry(entryId, { reason = '', userId = null, allowAuto = false } = {}) {
+export async function reverseEntry(entryId, { reason = '', userId = null, allowAuto = false, date = null, sourceKey, sourceRef } = {}) {
   if (!validId(entryId)) throw httpError('Invalid entry id.');
   const original = await JournalEntry.findById(entryId).lean();
-  if (!original) throw httpError('Journal entry not found.', 404);
+  if (!original || original.deletedAt) throw httpError('Journal entry not found.', 404);
   if (original.reversalOf) throw httpError('This entry is already a reversal. Post a new entry instead.', 409);
   if (original.reversedBy) throw httpError('This entry has already been reversed.', 409);
   if (!allowAuto && !['manual', 'opening'].includes(original.sourceType)) {
@@ -157,11 +163,12 @@ export async function reverseEntry(entryId, { reason = '', userId = null, allowA
   try {
     const { entry } = await postEntry({
       _id: reversalId,
-      date: new Date(),
+      date: date || new Date(),
       memo: `Reversal of #${original.entryNo}${reason ? `: ${reason}` : ''} (${original.memo})`.slice(0, 300),
       lines: original.lines.map((l) => ({ account: l.account, debit: l.credit, credit: l.debit, note: l.note })),
       sourceType: 'reversal',
-      sourceRef: String(original._id),
+      sourceRef: sourceRef || String(original._id),
+      ...(sourceKey ? { sourceKey } : {}),
       books: original.books || 'auto',
       userId,
       reversalOf: original._id
@@ -173,47 +180,112 @@ export async function reverseEntry(entryId, { reason = '', userId = null, allowA
   }
 }
 
+export const PAY_METHODS = { cheque: 'Cheque', bank: 'Bank transfer', upi: 'UPI', card: 'Card', cash: 'Cash' };
+const monthOf = (d) => new Date(d).toISOString().slice(0, 7);
+/** The journal date of a payment: the cheque date, unless it is posted to another month. */
+function booksDate(date, postMonth) {
+  if (monthOf(date) === postMonth) return date;
+  const [year, month] = postMonth.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, postMonth > monthOf(date) ? 1 : new Date(Date.UTC(year, month, 0)).getUTCDate()));
+}
+/** Number of the posted bank reconciliation that cleared this entry, or ''. */
+const reconciledIn = (posted, entryId) => posted.find((r) => (r.cleared || []).some((k) => k.startsWith(`${entryId}:`)))?.number || '';
+function needReason(reason) {
+  const text = String(reason ?? '').trim().slice(0, 200);
+  if (text.length < 3) throw httpError('Give a reason. It is kept in the change history.');
+  return text;
+}
+const recordVoid = (ref, description, reason, before, who) =>
+  FinanceAudit.create({ action: 'voided', ref, description, reason, before, userId: who?.id || null, userName: String(who?.name || 'Unknown user').slice(0, 80) });
+
+const GST_PARTS = [['cgst', 'CGST'], ['sgst', 'SGST'], ['igst', 'IGST']];
+const GST_CODES = GST_PARTS.map(([key]) => CODE[key]);
+
+/** The GST inside a sale: as saved on the order, else as invoiced, else worked out now. */
+async function saleTax(payment) {
+  const order = payment.orderId ? await Order.findById(payment.orderId).lean() : null;
+  if (!order) return null;
+  if (order.tax) return order.tax;
+  const invoice = await Invoice.findOne({ orderId: order._id }).lean();
+  if (invoice?.invoiceNo) return invoice;
+  return orderFigures(order, await getSettings());
+}
+
 /** Posts every captured payment and every processed refund that has no ledger entry yet. */
 export async function syncSalesAndRefunds({ force = false } = {}) {
   if (!force && Date.now() - lastSync < 4000) return { sales: 0, refunds: 0, skipped: true };
   lastSync = Date.now();
   await ensureAccounts();
   const [payments, existing] = await Promise.all([
-    Payment.find({ status: 'captured' }).select('_id amount createdAt refundStatus refundAmount refundProcessedAt razorpayPaymentId').lean(),
-    JournalEntry.find({ sourceType: { $in: ['sale', 'refund'] } }).select('sourceKey').lean()
+    Payment.find({ status: 'captured' }).select('_id orderId amount createdAt refundStatus refundAmount refundProcessedAt razorpayPaymentId').lean(),
+    JournalEntry.find({ sourceType: { $in: ['sale', 'refund', 'gateway_transfer'] } }).select('sourceKey lines date reversedBy deletedAt').lean()
   ]);
+  const saleLines = new Map(existing.map((e) => [e.sourceKey, e.lines || []]));
   const have = new Set(existing.map((e) => e.sourceKey));
+  const byKey = new Map(existing.map((e) => [e.sourceKey, e]));
   let sales = 0;
   let refunds = 0;
   for (const p of payments) {
     const ref = p.razorpayPaymentId || String(p._id);
     if (Number(p.amount) > 0 && !have.has(`sale:${p._id}`)) {
-      const { existed } = await postEntry({
+      const tax = await saleTax(p);
+      const gst = GST_PARTS.map(([key, label]) => ({ account: CODE[key], credit: Number(tax?.[key]) || 0, note: label })).filter((l) => l.credit > 0);
+      const gstPaise = gst.reduce((s, l) => s + toPaise(l.credit), 0);
+      const { entry, existed } = await postEntry({
         date: p.createdAt,
         memo: `Online sale — payment ${ref}`,
         lines: [
-          { account: CODE.gateway, debit: p.amount },
-          { account: CODE.sales, credit: p.amount }
+          { account: CODE.bank, debit: p.amount },
+          { account: CODE.sales, credit: fromPaise(toPaise(p.amount) - gstPaise) },
+          ...gst
         ],
         sourceType: 'sale',
         sourceKey: `sale:${p._id}`,
         sourceRef: String(p._id)
       });
+      saleLines.set(`sale:${p._id}`, entry.lines);
       if (!existed) sales += 1;
     }
     if (p.refundStatus === 'processed' && Number(p.refundAmount) > 0 && !have.has(`refund:${p._id}`)) {
+      // A refund hands back the same share of the GST that the sale collected.
+      const share = toPaise(p.refundAmount) / toPaise(p.amount);
+      const gst = (saleLines.get(`sale:${p._id}`) || [])
+        .filter((l) => GST_CODES.includes(l.account) && l.credit > 0)
+        .map((l) => ({ account: l.account, debit: fromPaise(Math.round(toPaise(l.credit) * share)), note: l.note }))
+        .filter((l) => l.debit > 0);
+      const gstPaise = gst.reduce((s, l) => s + toPaise(l.debit), 0);
       const { existed } = await postEntry({
         date: p.refundProcessedAt || new Date(),
         memo: `Customer refund — payment ${ref}`,
         lines: [
-          { account: CODE.refunds, debit: p.refundAmount },
-          { account: CODE.gateway, credit: p.refundAmount }
+          { account: CODE.refunds, debit: fromPaise(toPaise(p.refundAmount) - gstPaise) },
+          ...gst,
+          { account: CODE.bank, credit: p.refundAmount }
         ],
         sourceType: 'refund',
         sourceKey: `refund:${p._id}`,
         sourceRef: String(p._id)
       });
       if (!existed) refunds += 1;
+    }
+    // Sales and refunds posted before online money went straight to the bank sit on Razorpay Clearing (1100).
+    // Move each one across so it appears in the bank reconciliation. The original entry is left as it was.
+    for (const [kind, direction] of [['sale', 'debit'], ['refund', 'credit']]) {
+      const old = byKey.get(`${kind}:${p._id}`);
+      const amount = old && !old.reversedBy && !old.deletedAt ? (old.lines || []).find((l) => l.account === CODE.gateway && l[direction] > 0)?.[direction] : 0;
+      if (!amount || have.has(`gw${kind}:${p._id}`)) continue;
+      const into = kind === 'sale';
+      await postEntry({
+        date: old.date,
+        memo: `${into ? 'Online payment received in bank' : 'Refund paid from bank'} — payment ${ref}`,
+        lines: [
+          { account: into ? CODE.bank : CODE.gateway, debit: amount },
+          { account: into ? CODE.gateway : CODE.bank, credit: amount }
+        ],
+        sourceType: 'gateway_transfer',
+        sourceKey: `gw${kind}:${p._id}`,
+        sourceRef: String(p._id)
+      });
     }
   }
   return { sales, refunds, skipped: false };
@@ -231,7 +303,7 @@ async function safeSync() {
 
 // ── reading the ledger ───────────────────────────────────────────────────────
 async function entriesBetween({ from, to, upTo } = {}) {
-  const query = {};
+  const query = { deletedAt: null };
   if (from || to || upTo) {
     query.date = {};
     if (from) query.date.$gte = from;
@@ -250,10 +322,28 @@ const parseBasis = (value) => {
 async function bookEntries(basis, range) {
   const entries = await entriesBetween(range);
   if (basis !== 'cash') return toAccrualBasis(entries);
-  const bills = await Bill.find({ paid: { $gt: 0 } }).lean();
+  const bills = await Bill.find({}).lean(); // voided payments need their bill too
   const billByPayment = new Map();
   for (const bill of bills) for (const p of bill.payments || []) billByPayment.set(String(p._id), bill);
   return toCashBasis(entries, billByPayment);
+}
+
+/** Adds the document behind each posting: invoice number for sales and refunds, bill number for payables. */
+export async function withReferences(rows) {
+  const idsOf = (types) => [...new Set(rows.filter((r) => types.includes(r.sourceType)).map((r) => r.sourceRef))].filter(validId);
+  const paymentIds = idsOf(['sale', 'refund', 'gateway_transfer']);
+  const invoices = paymentIds.length ? await Invoice.find({ paymentId: { $in: paymentIds } }).lean() : [];
+  const isVoid = (r) => r.sourceType === 'reversal' && String(r.sourceKey || '').startsWith('billvoid:');
+  const bills = rows.some((r) => ['bill', 'bill_payment'].includes(r.sourceType) || isVoid(r)) ? await Bill.find({}).lean() : [];
+  const invoiceOf = new Map(invoices.map((i) => [String(i.paymentId), i.invoiceNo]));
+  const billOf = new Map(bills.map((b) => [String(b._id), b.billNumber]));
+  for (const bill of bills) for (const p of bill.payments || []) billOf.set(`billpay:${p._id}`, bill.billNumber).set(`billvoid:${p._id}`, bill.billNumber);
+  const vendorOf = new Map(bills.map((b) => [b.billNumber, b.vendorName]));
+  return rows.map(({ sourceRef, sourceKey, ...row }) => {
+    const reference =
+      (['sale', 'refund', 'gateway_transfer'].includes(row.sourceType) ? invoiceOf.get(sourceRef) : row.sourceType === 'bill' ? billOf.get(sourceRef) : row.sourceType === 'bill_payment' || isVoid({ ...row, sourceKey }) ? billOf.get(sourceKey) : '') || '';
+    return { ...row, reference, party: vendorOf.get(reference) || '' };
+  });
 }
 
 // ── company letterhead (name, address, logo) for reports and PDFs ──
@@ -307,7 +397,10 @@ const flatten = (entries) =>
       entryNo: e.entryNo,
       entryId: String(e._id),
       memo: e.memo,
-      note: l.note
+      note: l.note,
+      sourceType: e.sourceType,
+      sourceRef: e.sourceRef,
+      sourceKey: e.sourceKey
     }))
   );
 
@@ -415,7 +508,7 @@ const accountingService = {
   // ── journal ──
   async listJournal({ from, to, q = '', page = 1, limit = 25, sourceType, books } = {}) {
     await safeSync();
-    const query = {};
+    const query = { deletedAt: null };
     const f = parseDate(from);
     const t = parseDate(to);
     if (f || t) query.date = { ...(f ? { $gte: startOfDay(f) } : {}), ...(t ? { $lte: endOfDay(t) } : {}) };
@@ -455,7 +548,9 @@ const accountingService = {
     const mine = flatten(await bookEntries(basis)).filter((l) => l.account === account.code);
     const before = f ? mine.filter((l) => new Date(l.date) < f) : [];
     const within = mine.filter((l) => (!f || new Date(l.date) >= f) && (!t || new Date(l.date) <= t));
-    return { basis, account: { code: account.code, name: account.name, type: account.type, normalBalance: account.normalBalance, reportType: account.reportType }, ...accountLedger(account.type, before, within) };
+    const ledger = accountLedger(account.type, before, within);
+    ledger.rows = await withReferences(ledger.rows);
+    return { basis, account: { code: account.code, name: account.name, type: account.type, normalBalance: account.normalBalance, reportType: account.reportType }, ...ledger };
   },
 
   /**
@@ -502,7 +597,12 @@ const accountingService = {
     const all = flatten(await bookEntries(basis, { upTo: t }));
     const before = f ? all.filter((l) => new Date(l.date) < f) : [];
     const within = f ? all.filter((l) => new Date(l.date) >= f) : all;
-    return { basis, from: f, to: t, accounts: generalLedger(accounts, before, within) };
+    const list = generalLedger(accounts, before, within);
+    // Look up invoice and bill numbers once for the whole report, then hand the rows back to their accounts.
+    const referenced = await withReferences(list.flatMap((a) => a.rows));
+    let next = 0;
+    for (const a of list) a.rows = referenced.slice(next, (next += a.rows.length));
+    return { basis, from: f, to: t, accounts: list, totals: ledgerTotals(list) };
   },
 
   async profitAndLoss({ from, to, basis: rawBasis } = {}) {
@@ -521,7 +621,7 @@ const accountingService = {
    * Dates: `from`/`to` bound the period; the trial balance and balance sheet close at `asOf` (default `to`) and, when
    * `from` is given, also show the opening (brought-forward) position.
    */
-  async exportReport({ report = 'pack', format = 'pdf', basis: rawBasis, from, to, asOf } = {}) {
+  async exportReport({ report = 'pack', format = 'pdf', basis: rawBasis, from, to, asOf, view } = {}) {
     const basis = parseBasis(rawBasis);
     if (!['pdf', 'csv'].includes(format)) throw httpError('Choose pdf or csv.');
     const names = report === 'pack' ? ['trial', 'balance', 'pl'] : [report];
@@ -531,7 +631,7 @@ const accountingService = {
       trial: () => accountingService.trialBalance({ asOf: upTo, from, basis }),
       balance: () => accountingService.balanceSheet({ asOf: upTo, from, basis }),
       pl: () => accountingService.profitAndLoss({ from, to, basis }),
-      ledger: () => accountingService.generalLedgerReport({ from, to, basis }),
+      ledger: async () => ({ ...(await accountingService.generalLedgerReport({ from, to, basis })), view: view === 'concise' ? 'concise' : 'detail' }),
       aging: () => accountingService.payablesAging()
     };
     const reports = [];
@@ -903,8 +1003,14 @@ const accountingService = {
     const balance = toPaise(bill.total) - toPaise(bill.paid);
     if (!(amount > 0)) throw httpError('Enter the amount paid.');
     if (toPaise(amount) > balance) throw httpError(`You can pay at most ${fromPaise(balance)} on this bill.`);
-    const method = payload.method === 'cash' ? 'cash' : 'bank';
+    const method = PAY_METHODS[payload.method] ? payload.method : 'bank';
     const date = parseDate(payload.date, new Date());
+    const reference = String(payload.reference || '').trim().slice(0, 80);
+    if (method === 'cheque' && !reference) throw httpError('Enter the cheque number.');
+    const postMonth = String(payload.postMonth || '') || monthOf(date);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(postMonth)) throw httpError('Choose the post month.');
+    const vendor = await Vendor.findById(bill.vendorId).lean();
+    const payee = String(payload.payee || '').trim().slice(0, 120) || vendor?.name || '';
     const paidTotal = fromPaise(toPaise(bill.paid) + toPaise(amount));
     const status = toPaise(paidTotal) === toPaise(bill.total) ? 'paid' : 'partial';
     const payId = new ObjectId();
@@ -914,7 +1020,7 @@ const accountingService = {
       { _id: bill._id, paid: bill.paid, status: { $in: ['open', 'partial'] } },
       {
         $set: { paid: paidTotal, status },
-        $push: { payments: { _id: payId, amount, date, method, reference: String(payload.reference || '').trim().slice(0, 80), by: userId || null } }
+        $push: { payments: { _id: payId, amount, date, method, reference, payee, postMonth, by: userId || null } }
       },
       { new: true }
     ).lean();
@@ -923,8 +1029,8 @@ const accountingService = {
     let entry;
     try {
       ({ entry } = await postEntry({
-        date,
-        memo: `Payment on ${bill.billNumber}`,
+        date: booksDate(date, postMonth),
+        memo: `Payment on ${bill.billNumber}${payee ? ` to ${payee}` : ''}${method === 'cheque' ? `, cheque ${reference}` : ''}`,
         lines: [
           { account: CODE.payable, debit: amount },
           { account: method === 'cash' ? CODE.cash : CODE.bank, credit: amount }
@@ -943,9 +1049,8 @@ const accountingService = {
     let document = null;
     let warning = '';
     try {
-      const vendor = await Vendor.findById(bill.vendorId).lean();
       const number = `PV-${String(await nextSeq('voucher')).padStart(4, '0')}`;
-      const buffer = await buildVoucherPdf({ bill: updated, vendor, payment: { amount, date, method, reference: payload.reference }, number, brand: await loadBrand() });
+      const buffer = await buildVoucherPdf({ bill: updated, vendor, payment: { amount, date, method, reference, payee, postMonth }, number, brand: await loadBrand() });
       document = await saveDocument({
         buffer,
         mimeType: 'application/pdf',
@@ -968,13 +1073,80 @@ const accountingService = {
     return { bill: await Bill.findById(bill._id).lean(), entryNo: entry.entryNo, document: document ? document.toObject() : null, warning };
   },
 
-  async voidBill(id, userId) {
+  /** One bill with its lines and every payment: who was paid, how, cheque date, post month and bank status. */
+  async getBill(id) {
+    if (!validId(id)) throw httpError('Invalid bill id.');
+    const bill = await Bill.findById(id).lean();
+    if (!bill) throw httpError('Bill not found.', 404);
+    const ids = [bill.entryId, ...(bill.payments || []).map((p) => p.entryId)].filter(Boolean);
+    const [vendor, { byCode }, posted, entries] = await Promise.all([
+      Vendor.findById(bill.vendorId).lean(),
+      accountMap(),
+      BankReconciliation.find({ status: 'posted' }).lean(),
+      JournalEntry.find({ _id: { $in: ids } }).lean()
+    ]);
+    const entryOf = new Map(entries.map((e) => [String(e._id), e]));
+    return {
+      ...bill,
+      vendor: vendor ? { name: vendor.name, gstin: vendor.gstin, phone: vendor.phone, email: vendor.email, address: vendor.address } : null,
+      balance: fromPaise(toPaise(bill.total) - toPaise(bill.paid)),
+      postMonth: monthOf(bill.billDate),
+      entryNo: entryOf.get(String(bill.entryId))?.entryNo ?? null,
+      lines: bill.lines.map((l) => ({ ...l, accountName: byCode.get(l.account)?.name || '' })),
+      payments: (bill.payments || []).map((p) => ({
+        ...p,
+        payee: p.payee || vendor?.name || '',
+        methodLabel: PAY_METHODS[p.method] || p.method,
+        postMonth: p.postMonth || monthOf(p.date),
+        entryNo: entryOf.get(String(p.entryId))?.entryNo ?? null,
+        reconciledIn: p.entryId ? reconciledIn(posted, p.entryId) : ''
+      }))
+    };
+  },
+
+  /** Cancels a payment entered by mistake: the entry is reversed and the bill is owed again. */
+  async voidPayment(billId, paymentId, { reason, date } = {}, who = null) {
+    if (!validId(billId) || !validId(paymentId)) throw httpError('Invalid payment.');
+    const why = needReason(reason);
+    const bill = await Bill.findById(billId).lean();
+    const payment = bill?.payments?.find((p) => String(p._id) === String(paymentId));
+    if (!payment) throw httpError('Payment not found.', 404);
+    if (payment.voidedAt) throw httpError('This payment is already voided.', 409);
+    const entry = payment.entryId ? await JournalEntry.findOne({ _id: payment.entryId, deletedAt: null }).lean() : null;
+    if (!entry) throw httpError('The journal entry for this payment was not found.', 409);
+    const lock = reconciledIn(await BankReconciliation.find({ status: 'posted' }).lean(), entry._id);
+    if (lock) throw httpError(`This payment is reconciled in ${lock}, so it cannot be voided. Unpost that reconciliation from the Toolbox first.`, 409);
+    const today = new Date(new Date().toISOString().slice(0, 10));
+    const when = parseDate(date, new Date(entry.date) > today ? new Date(entry.date) : today);
+    if (when < startOfDay(entry.date)) throw httpError('The void date cannot be before the payment.');
+
+    const paid = fromPaise(Math.max(0, toPaise(bill.paid) - toPaise(payment.amount)));
+    // Compare-and-swap on the amount paid, so a payment cannot be voided twice at once.
+    const claimed = await Bill.findOneAndUpdate(
+      { _id: bill._id, paid: bill.paid, 'payments._id': payment._id },
+      { $set: { paid, status: paid ? 'partial' : 'open', 'payments.$.voidedAt': new Date(), 'payments.$.voidDate': when, 'payments.$.voidReason': why, 'payments.$.voidedByName': who?.name || '' } },
+      { new: true }
+    ).lean();
+    if (!claimed) throw httpError('This bill was just changed by someone else. Refresh and try again.', 409);
+    let reversal;
+    try {
+      reversal = await reverseEntry(entry._id, { reason: `void payment on ${bill.billNumber}, ${why}`, userId: who?.id, allowAuto: true, date: when, sourceKey: `billvoid:${payment._id}`, sourceRef: String(bill._id) });
+    } catch (error) {
+      await Bill.updateOne({ _id: bill._id, 'payments._id': payment._id }, { $set: { paid: bill.paid, status: bill.status, 'payments.$.voidedAt': null, 'payments.$.voidDate': null } });
+      throw error;
+    }
+    await recordVoid(`#${entry.entryNo}`, `Payment on ${bill.billNumber}`, why, { amount: payment.amount, date: payment.date }, who);
+    return { billNumber: bill.billNumber, entryNo: reversal.entryNo };
+  },
+
+  async voidBill(id, userId, { reason } = {}, who = null) {
+    const why = who ? needReason(reason) : '';
     if (!validId(id)) throw httpError('Invalid bill id.');
     const bill = await Bill.findOneAndUpdate({ _id: id, status: 'open', paid: 0 }, { $set: { status: 'void' } }, { new: false }).lean();
     if (!bill) {
       const current = await Bill.findById(id).lean();
       if (!current) throw httpError('Bill not found.', 404);
-      throw httpError('Only unpaid bills can be voided.', 409);
+      throw httpError('Only unpaid bills can be voided. Void its payments first.', 409);
     }
     try {
       if (bill.entryId) await reverseEntry(bill.entryId, { reason: `void ${bill.billNumber}`, userId, allowAuto: true });
@@ -983,6 +1155,7 @@ const accountingService = {
       await Bill.updateOne({ _id: bill._id }, { $set: { status: 'open' } });
       throw error;
     }
+    if (who) await recordVoid(bill.billNumber, `Vendor bill ${bill.billNumber}`, why, { amount: bill.total, date: bill.billDate }, who);
     return Bill.findById(id).lean();
   },
 
@@ -1046,6 +1219,7 @@ const accountingService = {
       gateway: bal(CODE.gateway),
       inventory: bal(CODE.inventory),
       payable: bal(CODE.payable),
+      gstPayable: fromPaise(GST_CODES.reduce((s, code) => s + toPaise(bal(code)), 0)),
       sales: bal(CODE.sales),
       refunds: -bal(CODE.refunds),
       openBills: bills.length,
@@ -1096,20 +1270,25 @@ const accountingService = {
       Bill.find({ status: { $ne: 'void' } }).select('total paid status').lean()
     ]);
     const keys = new Set(entries.filter((e) => e.sourceKey).map((e) => e.sourceKey));
-    const missingSales = payments.filter((p) => Number(p.amount) > 0 && !keys.has(`sale:${p._id}`));
-    const missingRefunds = payments.filter((p) => p.refundStatus === 'processed' && Number(p.refundAmount) > 0 && !keys.has(`refund:${p._id}`));
+    // Sales and refunds deleted on purpose in the toolbox are not "missing" and are left out of the tallies.
+    const removed = new Set((await JournalEntry.find({ deletedAt: { $ne: null } }).lean()).map((e) => e.sourceKey));
+    const sold = payments.filter((p) => !removed.has(`sale:${p._id}`));
+    const refunded = payments.filter((p) => p.refundStatus === 'processed' && !removed.has(`refund:${p._id}`));
+    const missingSales = sold.filter((p) => Number(p.amount) > 0 && !keys.has(`sale:${p._id}`));
+    const missingRefunds = refunded.filter((p) => Number(p.refundAmount) > 0 && !keys.has(`refund:${p._id}`));
     const missing = missingSales.length + missingRefunds.length;
     add('missing', 'Every captured payment and refund is in the ledger', missing === 0, missing ? `${missingSales.length} sale(s) and ${missingRefunds.length} refund(s) are missing from the ledger.` : `${payments.length} payments checked.`, missing ? 'post_missing' : '');
 
     const totals = totalsByAccount(lines);
     const t = (code) => totals.get(code) || { debit: 0, credit: 0 };
-    const salesPaise = payments.reduce((s, p) => s + toPaise(p.amount), 0);
-    const refundPaise = payments.filter((p) => p.refundStatus === 'processed').reduce((s, p) => s + toPaise(p.refundAmount), 0);
+    const salesPaise = sold.reduce((s, p) => s + toPaise(p.amount), 0);
+    const refundPaise = refunded.reduce((s, p) => s + toPaise(p.refundAmount), 0);
     // Manual entries on these accounts are legitimate, so compare only the auto-posted part.
     const autoSum = (type, account, side) =>
       entries.filter((e) => e.sourceType === type).reduce((s, e) => s + e.lines.filter((l) => l.account === account).reduce((a, l) => a + toPaise(l[side]), 0), 0);
-    const ledgerSales = autoSum('sale', CODE.sales, 'credit');
-    const ledgerRefunds = autoSum('refund', CODE.refunds, 'debit');
+    // Money received = sales before GST plus the GST booked on them.
+    const ledgerSales = [CODE.sales, ...GST_CODES].reduce((s, code) => s + autoSum('sale', code, 'credit'), 0);
+    const ledgerRefunds = [CODE.refunds, ...GST_CODES].reduce((s, code) => s + autoSum('refund', code, 'debit'), 0);
     add('sales_tally', 'Sales in the ledger match payments received', ledgerSales === salesPaise, ledgerSales === salesPaise ? `Both ${fromPaise(salesPaise)}.` : `Ledger ${fromPaise(ledgerSales)} vs payments ${fromPaise(salesPaise)}.`, ledgerSales === salesPaise ? '' : 'post_missing');
     add('refunds_tally', 'Refunds in the ledger match refunds sent', ledgerRefunds === refundPaise, ledgerRefunds === refundPaise ? `Both ${fromPaise(refundPaise)}.` : `Ledger ${fromPaise(ledgerRefunds)} vs refunds ${fromPaise(refundPaise)}.`, ledgerRefunds === refundPaise ? '' : 'post_missing');
 

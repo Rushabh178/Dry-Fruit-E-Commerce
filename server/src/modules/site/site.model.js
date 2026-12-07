@@ -30,8 +30,11 @@ const siteSettingsSchema = new mongoose.Schema(
         default:
           'Discover hand-selected dry fruits sourced for purity, freshness, and exquisite flavor.'
       },
+      eyebrow: { type: String, trim: true, default: 'Premium Organic Dry Fruits' }, // small label above the title
       ctaText: { type: String, trim: true, default: 'Shop Signature Collection' },
+      ctaLink: { type: String, trim: true, default: '/products' },
       secondaryCtaText: { type: String, trim: true, default: 'View Seasonal Offers' },
+      secondaryCtaLink: { type: String, trim: true, default: '#offers' },
       image: { type: String, trim: true, default: '' },
       imagePublicId: { type: String, trim: true, default: '' }
     },
@@ -60,10 +63,41 @@ const siteSettingsSchema = new mongoose.Schema(
         {
           name: { type: String, trim: true },
           image: { type: String, trim: true, default: '' },
+          link: { type: String, trim: true, default: '' }, // empty = the shop filtered to this category
           key: { type: String, trim: true }
         }
       ],
       default: []
+    },
+
+    // Section headings and the order the sections appear in
+    headings: {
+      categories: { type: String, trim: true, default: 'Luxury Categories' },
+      featuredProducts: { type: String, trim: true, default: 'Featured Selections' },
+      offers: { type: String, trim: true, default: 'Exclusive Offers' },
+      testimonials: { type: String, trim: true, default: 'Customer Reviews' }
+    },
+    sectionOrder: { type: [String], default: () => ['hero', 'categories', 'featuredProducts', 'offers', 'testimonials'] },
+
+    // Hand-picked products for the featured row, in display order. Empty = automatic.
+    featuredProductIds: { type: [String], default: [] },
+
+    offerCards: {
+      type: [
+        {
+          badge: { type: String, trim: true, default: '' },
+          title: { type: String, trim: true, required: true },
+          description: { type: String, trim: true, default: '' },
+          image: { type: String, trim: true, default: '' },
+          ctaText: { type: String, trim: true, default: '' },
+          ctaLink: { type: String, trim: true, default: '' },
+          isActive: { type: Boolean, default: true }
+        }
+      ],
+      default: () => [
+        { badge: 'Limited', title: 'Festive Gift Trunk', description: 'Curated 6-jar hamper in handcrafted rigid box.' },
+        { badge: 'Best Value', title: 'Wellness Morning Combo', description: 'Almond + walnut + raisins bundle with 15% intro savings.' }
+      ]
     },
 
     // Store-wide text shown on every product page (a product can override it)

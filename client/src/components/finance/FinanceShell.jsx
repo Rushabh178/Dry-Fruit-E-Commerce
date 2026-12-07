@@ -11,10 +11,11 @@ export const FINANCE_TABS = [
   { to: '/admin/finance/payroll', label: 'Payroll', need: ['accounting.payroll'] },
   { to: '/admin/finance/invoices', label: 'Invoices', need: ['accounting.view'] },
   { to: '/admin/finance/documents', label: 'Documents', need: ['accounting.view'] },
-  { to: '/admin/finance/reconcile', label: 'Bank reconcile', need: ['accounting.journal', 'accounting.reports'] },
+  { to: '/admin/finance/reconcile', label: 'Bank reconcile', need: ['accounting.reconcile', 'accounting.unpost', 'accounting.journal', 'accounting.reports'] },
   { to: '/admin/finance/ledger', label: 'General ledger', need: ['accounting.view'] },
   { to: '/admin/finance/journal', label: 'Journal', need: ['accounting.view'] },
   { to: '/admin/finance/reports', label: 'Reports', need: ['accounting.reports'] },
+  { to: '/admin/finance/toolbox', label: 'Toolbox', need: ['accounting.redate', 'accounting.delete', 'accounting.unpost', 'accounting.audit'] },
   { to: '/admin/finance/health', label: 'Health check', need: ['accounting.view'] },
   { to: '/admin/finance/settings', label: 'Business settings', need: ['accounting.settings'] }
 ];

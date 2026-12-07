@@ -25,7 +25,8 @@ const orderItemSchema = new mongoose.Schema(
     variantId: { type: mongoose.Schema.Types.ObjectId, default: null },
     variantWeight: { type: String, default: '', trim: true },
     quantity: { type: Number, required: true, min: 1 },
-    unitPrice: { type: Number, required: true, min: 0 }
+    unitPrice: { type: Number, required: true, min: 0 },
+    gstRate: { type: Number, default: null }, // the rate in force when ordered
   },
   { _id: false }
 );
@@ -49,6 +50,21 @@ const orderSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     items: { type: [orderItemSchema], default: [] },
     subtotal: { type: Number, required: true, min: 0, default: 0 },
+    // GST inside `total`, as decided when the order was placed. Null on orders from before this was recorded.
+    tax: {
+      type: new mongoose.Schema(
+        {
+          registered: { type: Boolean, default: false },
+          interState: { type: Boolean, default: false },
+          taxable: { type: Number, default: 0 },
+          cgst: { type: Number, default: 0 },
+          sgst: { type: Number, default: 0 },
+          igst: { type: Number, default: 0 }
+        },
+        { _id: false }
+      ),
+      default: null
+    },
     deliveryFee: { type: Number, required: true, min: 0, default: 0 },
     discount: { type: Number, required: true, min: 0, default: 0 },
     total: { type: Number, required: true, min: 0 },

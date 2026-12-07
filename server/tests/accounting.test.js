@@ -33,6 +33,7 @@ before(() => {
   fakes.settings = installFake(models.FinanceSettings);
   fakes.counter = installFake(models.Counter);
   fakes.payment = installFake(Payment);
+  fakes.invoice = installFake(models.Invoice);
 });
 after(async () => {
   Object.values(fakes).forEach((f) => f.restore());
@@ -53,14 +54,14 @@ const vendor = () => fakes.vendor.seed({ name: 'Kashmir Farms' });
 const balanceOf = async (code) => (await svc.listAccounts()).find((a) => a.code === code).balance;
 
 describe('auto-posting of sales and refunds', () => {
-  it('posts each captured payment once: gateway debit, sales credit', async () => {
+  it('posts each captured payment once: bank debit, sales credit', async () => {
     payment(1, 1200);
     payment(2, 800);
     payment(3, 500, { status: 'failed' }); // never captured → no entry
     assert.deepEqual(await syncSalesAndRefunds({ force: true }), { sales: 2, refunds: 0, skipped: false });
     assert.deepEqual(await syncSalesAndRefunds({ force: true }), { sales: 0, refunds: 0, skipped: false }); // idempotent
     assert.equal(await balanceOf('4000'), 2000);
-    assert.equal(await balanceOf('1100'), 2000);
+    assert.equal(await balanceOf('1010'), 2000);
     assert.equal(fakes.journal.store.length, 2);
   });
 
@@ -70,7 +71,7 @@ describe('auto-posting of sales and refunds', () => {
     payment(3, 700, { refundStatus: 'rejected' });
     await syncSalesAndRefunds({ force: true });
     assert.equal(await balanceOf('4100'), -400); // reduces income
-    assert.equal(await balanceOf('1100'), 1000 + 900 + 700 - 400);
+    assert.equal(await balanceOf('1010'), 1000 + 900 + 700 - 400);
     const refund = fakes.journal.store.filter((e) => e.sourceType === 'refund');
     assert.equal(refund.length, 1);
   });
@@ -538,7 +539,7 @@ describe('cash book and accrual book', () => {
     assert.equal((await svc.listAccounts({ basis: 'accrual' })).find((a) => a.code === '1200').balance, 7000);
     assert.equal((await svc.listAccounts({ basis: 'cash' })).find((a) => a.code === '1200').balance, 2000);
     const ledger = await svc.accountLedger('1010', { basis: 'cash' });
-    assert.equal(ledger.closing, -2000);
+    assert.equal(ledger.closing, -1000); // 1,000 sale in, 2,000 bill payment out
     assert.equal(ledger.basis, 'cash');
   });
 

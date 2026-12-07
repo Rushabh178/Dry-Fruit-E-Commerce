@@ -21,6 +21,11 @@ export const createPaymentIntent = asyncHandler(async (req, res) => {
   return res.status(201).json(createApiResponse({ message: 'Razorpay order created.', data }));
 });
 
+export const taxPreview = asyncHandler(async (req, res) => {
+  const data = await paymentsService.taxPreview(req.body);
+  return res.status(200).json(createApiResponse({ message: 'GST worked out.', data }));
+});
+
 export const verifyPayment = asyncHandler(async (req, res) => {
   const data = await paymentsService.verify(req.body, req.user);
   return res.status(200).json(createApiResponse({ message: 'Payment verified.', data }));

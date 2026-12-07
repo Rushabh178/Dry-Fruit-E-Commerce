@@ -1,4 +1,5 @@
 import SiteSettings from './site.model.js';
+import { cleanCategories, cleanFeaturedIds, cleanOfferCards, cleanSectionOrder, safeLink } from './site.layout.js';
 import { deleteCloudinaryImage, uploadImageBuffer } from '../../utils/cloudinary.js';
 
 async function uploadSiteImage(file, folder) {
@@ -69,6 +70,14 @@ const siteService = {
     if (payload.ctaText !== undefined) doc.hero.ctaText = String(payload.ctaText).trim();
     if (payload.secondaryCtaText !== undefined)
       doc.hero.secondaryCtaText = String(payload.secondaryCtaText).trim();
+    if (payload.eyebrow !== undefined) doc.hero.eyebrow = String(payload.eyebrow).trim().slice(0, 60);
+    if (payload.ctaLink !== undefined) doc.hero.ctaLink = safeLink(payload.ctaLink, 'Main button link');
+    if (payload.secondaryCtaLink !== undefined) doc.hero.secondaryCtaLink = safeLink(payload.secondaryCtaLink, 'Second button link');
+    if (parseBool(payload.removeImage) && !file) {
+      if (doc.hero.imagePublicId) await deleteCloudinaryImage(doc.hero.imagePublicId).catch(() => null);
+      doc.hero.image = '';
+      doc.hero.imagePublicId = '';
+    }
 
     if (file) {
       if (doc.hero.imagePublicId) {
@@ -118,6 +127,32 @@ const siteService = {
     doc.markModified('visibility');
     await doc.save();
     return doc.toJSON();
+  },
+
+  // ─── Homepage layout (order, headings, featured products, offers, categories) ──
+
+  async updateLayout(payload = {}) {
+    // Clean everything before touching the document, so a bad value saves nothing.
+    const patch = {};
+    if (payload.sectionOrder !== undefined) patch.sectionOrder = cleanSectionOrder(payload.sectionOrder);
+    if (payload.featuredProductIds !== undefined) patch.featuredProductIds = cleanFeaturedIds(payload.featuredProductIds);
+    if (payload.offerCards !== undefined) patch.offerCards = cleanOfferCards(payload.offerCards);
+    if (payload.featuredCategories !== undefined) patch.featuredCategories = cleanCategories(payload.featuredCategories);
+
+    const doc = await getOrCreate();
+    for (const [key, value] of Object.entries(patch)) doc[key] = value;
+    for (const [key, value] of Object.entries(payload.headings || {})) {
+      const title = String(value ?? '').trim().slice(0, 60);
+      if (['categories', 'featuredProducts', 'offers', 'testimonials'].includes(key) && title) doc.headings[key] = title;
+    }
+    await doc.save();
+    return doc.toJSON();
+  },
+
+  async uploadImage(file) {
+    if (!file) throw Object.assign(new Error('Choose an image to upload.'), { statusCode: 400 });
+    const uploaded = await uploadSiteImage(file, 'site/home');
+    return { url: uploaded.url };
   },
 
   // ─── Featured categories ──────────────────────────────────────────────────

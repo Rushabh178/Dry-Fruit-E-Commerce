@@ -1,10 +1,11 @@
 // Bank reconciliation: match the ledger's bank account against the bank statement, then post and keep the result.
 // One draft per account at a time. Posting is blocked until the difference is 0.00, journals the book items
-// (bank fees, interest) and freezes a snapshot, so a stored reconciliation never changes afterwards.
+// (bank fees, interest). A posted reconciliation cannot be modified (only unposted, from the toolbox), but its
+// figures and report are always read from the books as they are now, so later corrections show up in it.
 import mongoose from 'mongoose';
-import accountingService, { loadBrand, nextSeq, postEntry } from './accounting.service.js';
+import accountingService, { loadBrand, nextSeq, postEntry, syncSalesAndRefunds, withReferences } from './accounting.service.js';
 import { BankReconciliation, JournalEntry } from './accounting.models.js';
-import { buildPdf } from './reports.output.js';
+import { buildPdf, tableFor } from './reports.output.js';
 import { accountLines, reconcile } from './reconcile.math.js';
 import { CASH_CODES, fromPaise, round2 } from './ledger.math.js';
 
@@ -29,16 +30,27 @@ async function bankAccounts() {
   return all.filter((a) => CASH_CODES.includes(a.code));
 }
 
-/** Postings on the account up to the closing day, minus the ones earlier reconciliations already settled. */
-async function openLines(account, closingDate, ignoreId = null) {
-  const entries = await JournalEntry.find({ 'lines.account': account }).sort({ date: 1, entryNo: 1 }).lean();
+/** Order in which reconciliations of an account were made. */
+const cameBefore = (a, b) => (new Date(a.closingDate) - new Date(b.closingDate) || new Date(a.postedAt) - new Date(b.postedAt) || a.number.localeCompare(b.number)) < 0;
+
+/**
+ * Postings on the account up to the closing day, minus the ones earlier reconciliations already settled.
+ * For a posted reconciliation pass it as `asOf`, so lines that only a later one cleared still show as outstanding.
+ * `without` leaves out the entries that posting created for its own book items.
+ */
+async function openLines(account, closingDate, { asOf = null, without = [] } = {}) {
+  // Pick up payments and refunds made since the ledger was last read; a posting problem is reported by Health.
+  await syncSalesAndRefunds().catch((error) => console.error('Ledger sync failed:', error?.message));
+  const skip = new Set(without.filter(Boolean).map(String));
+  const entries = (await JournalEntry.find({ 'lines.account': account, deletedAt: null }).sort({ date: 1, entryNo: 1 }).lean()).filter((e) => !skip.has(String(e._id)));
   const all = accountLines(entries, account, endOfDay(closingDate));
   const posted = await BankReconciliation.find({ account, status: 'posted' }).lean();
-  const settled = new Set(posted.filter((r) => String(r._id) !== String(ignoreId)).flatMap((r) => r.cleared || []));
-  return { lines: all.filter((l) => !settled.has(l.key)), glPaise: all.reduce((s, l) => s + l.paise, 0) };
+  const settled = new Set(posted.filter((r) => !asOf || cameBefore(r, asOf)).flatMap((r) => r.cleared || []));
+  const later = accountLines(entries, account, null).length - all.length;
+  return { lines: await withReferences(all.filter((l) => !settled.has(l.key))), glPaise: all.reduce((s, l) => s + l.paise, 0), later };
 }
 
-const shape = (l) => ({ key: l.key, entryNo: l.entryNo, date: l.date, memo: l.memo, type: l.type, amount: fromPaise(l.paise) });
+const shape = (l) => ({ key: l.key, entryNo: l.entryNo, date: l.date, memo: l.memo, reference: l.reference || '', party: l.party || '', type: l.type, amount: fromPaise(l.paise) });
 
 function figures(rec, { lines, glPaise }) {
   const cleared = new Set(rec.cleared || []);
@@ -59,6 +71,12 @@ const headerOf = (r) => ({
   createdAt: r.createdAt
 });
 
+/** The figures as they were posted, only when corrections to the books have changed them since. */
+function changedSince(then, now) {
+  const keys = ['glBalance', 'depositsInTransit', 'outstandingChecks', 'otherItems', 'difference'];
+  return then && keys.some((k) => then[k] !== now[k]) ? then : null;
+}
+
 // ── reading ──────────────────────────────────────────────────────────────────
 export async function overview() {
   const [accounts, recs] = await Promise.all([bankAccounts(), BankReconciliation.find({}).sort({ closingDate: -1, createdAt: -1 }).lean()]);
@@ -71,6 +89,7 @@ export async function overview() {
       name: a.name,
       balance: a.balance,
       draftId: draft ? String(draft._id) : null,
+      draft: draft ? { closingDate: draft.closingDate, statementBalance: draft.statementBalance, bankAccountNumber: draft.bankAccountNumber || '' } : null,
       lastClosingDate: last?.closingDate || null,
       lastStatementBalance: last?.statementBalance ?? null,
       lastNumber: last?.number || null
@@ -81,18 +100,25 @@ export async function overview() {
 export async function listReconciliations({ account } = {}) {
   const query = account ? { account: String(account) } : {};
   const rows = await BankReconciliation.find(query).sort({ closingDate: -1, createdAt: -1 }).lean();
-  return rows.map((r) => ({ ...headerOf(r), difference: r.snapshot?.difference ?? null, reconciledStatement: r.snapshot?.reconciledStatement ?? null }));
+  // Only the newest posted reconciliation of an account can be unposted, and only while none is in progress.
+  const every = account ? rows : await BankReconciliation.find({}).sort({ closingDate: -1, createdAt: -1 }).lean();
+  const newest = new Map();
+  for (const r of every.filter((x) => x.status === 'posted').sort((a, b) => b.closingDate - a.closingDate || b.postedAt - a.postedAt)) {
+    if (!newest.has(r.account)) newest.set(r.account, String(r._id));
+  }
+  const busy = new Set(every.filter((r) => r.status !== 'posted').map((r) => r.account));
+  return rows.map((r) => ({
+    ...headerOf(r),
+    canUnpost: newest.get(r.account) === String(r._id) && !busy.has(r.account)
+  }));
 }
 
 export async function getReconciliation(id) {
   if (!validId(id)) throw httpError('Invalid reconciliation id.');
   const rec = await BankReconciliation.findById(id).lean();
   if (!rec) throw httpError('Reconciliation not found.', 404);
-  if (rec.status === 'posted') {
-    const s = rec.snapshot || {};
-    return { ...headerOf(rec), summary: s.summary, items: s.items || [], bankItems: rec.bankItems, bookItems: rec.bookItems, readOnly: true };
-  }
-  const data = await openLines(rec.account, rec.closingDate);
+  const posted = rec.status === 'posted';
+  const data = await openLines(rec.account, rec.closingDate, posted ? { asOf: rec, without: (rec.bookItems || []).map((i) => i.entryId) } : {});
   const summary = figures(rec, data);
   const cleared = new Set(rec.cleared);
   return {
@@ -101,7 +127,8 @@ export async function getReconciliation(id) {
     items: data.lines.map((l) => ({ ...shape(l), cleared: cleared.has(l.key) })),
     bankItems: rec.bankItems,
     bookItems: rec.bookItems,
-    readOnly: false
+    ...(posted ? { postedByName: rec.snapshot?.postedByName || '', postedFigures: changedSince(rec.snapshot?.summary, summary) } : { laterCount: data.later }),
+    readOnly: posted
   };
 }
 
@@ -165,11 +192,12 @@ export async function save(id, payload = {}) {
   if (!validId(id)) throw httpError('Invalid reconciliation id.');
   const rec = await BankReconciliation.findOne({ _id: id, status: 'draft' }).lean();
   if (!rec) throw httpError('This reconciliation is already posted or does not exist.', 409);
+  // Closing day and statement balance can be corrected until the reconciliation is posted.
   const patch = {};
   if (payload.statementBalance !== undefined) {
-    const n = Number(payload.statementBalance);
-    if (!Number.isFinite(n)) throw httpError('Enter the balance shown on the bank statement.');
-    patch.statementBalance = round2(n);
+    const balance = Number(payload.statementBalance);
+    if (String(payload.statementBalance).trim() === '' || !Number.isFinite(balance)) throw httpError('Enter the balance shown on the bank statement.');
+    patch.statementBalance = round2(balance);
   }
   if (payload.closingDate !== undefined) {
     const closing = parseDay(payload.closingDate, 'statement closing date');
@@ -204,7 +232,7 @@ export async function discard(id) {
 }
 
 // ── posting ──────────────────────────────────────────────────────────────────
-export async function post(id, userId = null) {
+export async function post(id, userId = null, userName = '') {
   if (!validId(id)) throw httpError('Invalid reconciliation id.');
   // Claim first so two people cannot post the same reconciliation at once.
   const claimed = await BankReconciliation.findOneAndUpdate({ _id: id, status: 'draft' }, { $set: { status: 'posting' } }, { new: true }).lean();
@@ -216,9 +244,6 @@ export async function post(id, userId = null) {
     if (!summary.balanced) {
       throw httpError(`The difference is ${summary.difference.toFixed(2)}. Tick the matching lines or add adjustments until it is 0.00, then post.`, 409);
     }
-    const cleared = new Set(claimed.cleared);
-    const items = data.lines.map((l) => ({ ...shape(l), cleared: cleared.has(l.key) }));
-
     // Book items become real journal entries: bank fees, interest and the like.
     const settled = [...claimed.cleared];
     const bookItems = [];
@@ -248,7 +273,7 @@ export async function post(id, userId = null) {
           status: 'posted',
           cleared: settled,
           bookItems,
-          snapshot: { summary, items: items.map((i) => ({ ...i })) },
+          snapshot: { summary, postedByName: text(userName, 80) },
           postedAt: new Date(),
           postedBy: userId || null
         },
@@ -263,12 +288,19 @@ export async function post(id, userId = null) {
   }
 }
 
-// ── the stored report ────────────────────────────────────────────────────────
+// ── the report ────────────────────────────────────────────────────────
+/** The report as rows, so the screen shows exactly what the PDF prints. */
+export async function reportLayout(id) {
+  const [rec, brand] = await Promise.all([getReconciliation(id), loadBrand()]);
+  const { items, bankItems, bookItems, summary, readOnly, laterCount, ...head } = rec;
+  return { ...head, company: brand.name, rows: tableFor('recon', rec).rows };
+}
+
 export async function reportFile(id) {
   const rec = await getReconciliation(id);
   const brand = await loadBrand();
-  const buffer = await buildPdf([{ report: 'recon', data: rec }], brand, { generatedAt: rec.postedAt || new Date(), basis: 'accrual' });
+  const buffer = await buildPdf([{ report: 'recon', data: rec }], brand, { generatedAt: new Date(), basis: 'accrual' });
   return { buffer, fileName: `bank-reconciliation-${rec.number}${rec.status === 'posted' ? '' : '-draft'}.pdf` };
 }
 
-export default { overview, listReconciliations, getReconciliation, start, save, discard, post, reportFile };
+export default { overview, listReconciliations, getReconciliation, start, save, discard, post, reportLayout, reportFile };

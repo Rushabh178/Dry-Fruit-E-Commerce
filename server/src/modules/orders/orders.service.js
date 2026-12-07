@@ -4,6 +4,7 @@ import Order, { ORDER_STATUSES } from './orders.model.js';
 import Payment from '../payments/payments.model.js';
 import refundsService from '../payments/refunds.service.js';
 import Product from '../products/products.model.js';
+import { assertDeliverable } from '../service-area/service-area.service.js';
 import User from '../users/users.model.js';
 import { sendDeliveryOtpEmail, sendOrderStatusEmail } from '../../utils/emailService.js';
 import { saveDeliveryProof } from '../../utils/deliveryProofStorage.js';
@@ -417,6 +418,8 @@ const ordersService = {
 
     const normalizedItems = normalizeItems(payload.items);
     const total = Number(payload.total);
+    const shippingAddress = normalizeShippingAddress(payload.shippingAddress);
+    await assertDeliverable(shippingAddress.pincode);
 
     const order = await Order.create({
       userId: user.userId,
@@ -426,7 +429,7 @@ const ordersService = {
       discount: 0,
       total,
       currency: String(payload.currency || 'INR').trim() || 'INR',
-      shippingAddress: normalizeShippingAddress(payload.shippingAddress),
+      shippingAddress,
       orderStatus: 'Placed',
       trackingHistory: [{ status: 'Placed', time: new Date() }]
     });
@@ -818,6 +821,7 @@ const ordersService = {
         deliveryFee: Number(order.deliveryFee || 0),
         discount: Number(order.discount || 0),
         total: Number(order.total || 0),
+        tax: order.tax || null,
         currency: order.currency || paymentRecord?.currency || 'INR'
       },
       shippingAddress: order.shippingAddress,

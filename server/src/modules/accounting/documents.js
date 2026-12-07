@@ -234,6 +234,13 @@ export function buildTaxInvoicePdf({ invoice, brand }) {
       doc.text(label, 330, y, { width: 110, lineBreak: false }).text(value, 440, y, { width: 105, align: 'right', lineBreak: false });
       y += bold ? 20 : 15;
     };
+    if (invoice.subtotal) {
+      row('Items', inr(invoice.subtotal));
+      if (invoice.discount) row(`Less: discount${invoice.couponCode ? ` (${invoice.couponCode})` : ''}`, `- ${inr(invoice.discount)}`);
+      if (invoice.deliveryFee) row('Delivery', inr(invoice.deliveryFee));
+      doc.moveTo(330, y - 3).lineTo(545, y - 3).strokeColor('#d9c3a4').stroke();
+      y += 3;
+    }
     row('Taxable value', inr(invoice.taxable));
     if (invoice.taxInvoice) {
       if (invoice.interState) row('IGST', inr(invoice.igst));
@@ -278,17 +285,18 @@ export function buildPayslipPdf({ payslip, brand }) {
 
 export function buildVoucherPdf({ bill, vendor, payment, number, brand }) {
   return render((doc) => {
-    header(doc, 'Payment Voucher', [['Voucher', number], ['Date', day(payment.date)], ['Bill', bill.billNumber]], brand);
+    header(doc, 'Payment Voucher', [['Voucher', number], [payment.method === 'cheque' ? 'Cheque date' : 'Date', day(payment.date)], ['Bill', bill.billNumber]], brand);
     doc.font('Helvetica-Bold').fontSize(12).fillColor('#111').text('Paid to', 50, 126);
-    doc.font('Helvetica').fontSize(10).fillColor('#444').text(vendor?.name || '-', 50, 144);
+    doc.font('Helvetica').fontSize(10).fillColor('#444').text(payment.payee || vendor?.name || '-', 50, 144);
     const rows = [
       ['Vendor invoice no', bill.vendorInvoiceNo || '-'],
       ['Bill total', inr(bill.total)],
       ['This payment', inr(payment.amount)],
       ['Paid so far', inr(bill.paid)],
       ['Balance due', inr(Math.max(0, bill.total - bill.paid))],
-      ['Method', payment.method === 'cash' ? 'Cash' : 'Bank transfer'],
-      ['Reference', payment.reference || '-']
+      ['Method', { cheque: 'Cheque', bank: 'Bank transfer', upi: 'UPI', card: 'Card', cash: 'Cash' }[payment.method] || payment.method],
+      [payment.method === 'cheque' ? 'Cheque no.' : 'Reference', payment.reference || '-'],
+      ['Post month', payment.postMonth || '-']
     ];
     let y = 200;
     rows.forEach(([k, v]) => {

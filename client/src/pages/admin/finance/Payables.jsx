@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import BillView from '../../../components/finance/BillView.jsx';
+import ReasonDialog from '../../../components/finance/ReasonDialog.jsx';
 import usePermissions from '../../../hooks/usePermissions.js';
 import { accounting, openDocument } from '../../../services/admin/accountingApi.js';
 import { Upload } from './Documents.jsx';
@@ -86,10 +88,14 @@ function PayForm({ bill, onClose, onSaved }) {
   const [method, setMethod] = useState('bank');
   const [date, setDate] = useState(today());
   const [reference, setReference] = useState('');
+  const [payee, setPayee] = useState(bill.vendorName);
+  const [postMonth, setPostMonth] = useState('');
+  const month = postMonth || date.slice(0, 7); // follows the date until someone picks another month
+  const cheque = method === 'cheque';
 
   async function submit(e) {
     e.preventDefault();
-    const r = await act(() => accounting.payBill(bill._id, { amount: Number(amount), method, date, reference }), (res) => res?.warning || 'Payment recorded and voucher saved.');
+    const r = await act(() => accounting.payBill(bill._id, { amount: Number(amount), method, date, reference, payee, postMonth: month }), (res) => res?.warning || 'Payment recorded and voucher saved.');
     if (r.ok) onSaved();
   }
 
@@ -97,12 +103,14 @@ function PayForm({ bill, onClose, onSaved }) {
     <Modal title={`Pay ${bill.billNumber}`} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
         <p className="text-sm text-stone-600">{bill.vendorName} · balance due {inr(bill.balance)}</p>
-        <Field label="Amount paid"><input type="number" required min="0.01" max={bill.balance} step="0.01" className={inputCls} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
+        <Field label="Paid to"><input required maxLength={120} className={inputCls} value={payee} onChange={(e) => setPayee(e.target.value)} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Paid from"><select className={inputCls} value={method} onChange={(e) => setMethod(e.target.value)}><option value="bank">Bank</option><option value="cash">Cash in hand</option></select></Field>
-          <Field label="Date"><input type="date" required className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label="Amount paid"><input type="number" required min="0.01" max={bill.balance} step="0.01" className={inputCls} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
+          <Field label="Paid by"><select className={inputCls} value={method} onChange={(e) => setMethod(e.target.value)}><option value="bank">Bank transfer</option><option value="cheque">Cheque</option><option value="upi">UPI</option><option value="card">Card</option><option value="cash">Cash in hand</option></select></Field>
+          <Field label={cheque ? 'Cheque date' : 'Payment date'}><input type="date" required className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label="Post month" hint="The month it is booked in."><input type="month" required className={inputCls} value={month} onChange={(e) => setPostMonth(e.target.value)} /></Field>
         </div>
-        <Field label="Reference (UTR / cheque no.)"><input maxLength={80} className={inputCls} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
+        <Field label={cheque ? 'Cheque no.' : 'Reference (UTR / transaction no.)'}><input required={cheque} maxLength={80} className={inputCls} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
         <div className="flex justify-end gap-2"><Btn variant="ghost" onClick={onClose}>Cancel</Btn><Btn type="submit" disabled={busy || !(Number(amount) > 0)}>{busy ? 'Recording…' : 'Record payment'}</Btn></div>
       </form>
     </Modal>
@@ -140,7 +148,7 @@ export default function PayablesPage() {
   const [tab, setTab] = useState('bills');
   const [status, setStatus] = useState('all');
   const [modal, setModal] = useState(null); // {type:'bill'|'pay'|'vendor', ...}
-  const [busy, act] = useAction();
+  const [, act] = useAction();
   const billsQ = useLoad(() => accounting.bills({ status }), [status]);
   const vendorsQ = useLoad(() => accounting.vendors());
   const accountsQ = useLoad(() => accounting.accounts());
@@ -151,12 +159,6 @@ export default function PayablesPage() {
     vendorsQ.reload();
     agingQ.reload();
   };
-
-  async function voidBill(b) {
-    if (!window.confirm(`Void ${b.billNumber}? Its ledger entry is reversed. Only unpaid bills can be voided.`)) return;
-    const r = await act(() => accounting.voidBill(b._id), 'Bill voided.');
-    if (r.ok) done();
-  }
 
   const aging = agingQ.data;
   return (
@@ -202,7 +204,7 @@ export default function PayablesPage() {
                     const [label, tone] = STATUS[b.status];
                     return (
                       <tr key={b._id} className="border-t border-brand-100 align-top">
-                        <td className={`${td} font-mono`}>{b.billNumber}{b.vendorInvoiceNo ? <span className="block font-sans text-xs text-stone-500">Inv {b.vendorInvoiceNo}</span> : null}
+                        <td className={`${td} font-mono`}><button type="button" className="font-semibold text-brand-700 underline" onClick={() => setModal({ type: 'view', bill: b })}>{b.billNumber}</button>{b.vendorInvoiceNo ? <span className="block font-sans text-xs text-stone-500">Inv {b.vendorInvoiceNo}</span> : null}
                           {b.status !== 'void' ? (b.vendorInvoiceCount ? <span className="mt-1 block font-sans"><Badge tone="green">Invoice on file{b.vendorInvoiceCount > 1 ? ` (${b.vendorInvoiceCount})` : ''}</Badge></span> : <span className="mt-1 block font-sans"><Badge tone="amber">No vendor invoice</Badge></span>) : null}
                         </td>
                         <td className={td}>{b.vendorName}</td>
@@ -213,7 +215,8 @@ export default function PayablesPage() {
                         <td className={td}>
                           <div className="flex flex-wrap gap-1.5">
                             {canEdit && ['open', 'partial'].includes(b.status) ? <Btn className="!h-8 !px-2.5 text-xs" onClick={() => setModal({ type: 'pay', bill: b })}>Pay</Btn> : null}
-                            {canEdit && b.status === 'open' ? <Btn variant="danger" className="!h-8 !px-2.5 text-xs" disabled={busy} onClick={() => voidBill(b)}>Void</Btn> : null}
+                            <Btn variant="ghost" className="!h-8 !px-2.5 text-xs" onClick={() => setModal({ type: 'view', bill: b })}>View</Btn>
+                            {can('accounting.purchases', 'accounting.void') && b.status === 'open' ? <Btn variant="danger" className="!h-8 !px-2.5 text-xs" onClick={() => setModal({ type: 'void', bill: b })}>Void</Btn> : null}
                             {b.vendorInvoiceDocId ? <Btn variant="ghost" className="!h-8 !px-2.5 text-xs" onClick={() => openDocument(b.vendorInvoiceDocId).catch(() => null)}>View invoice</Btn> : null}
                             {canEdit && b.status !== 'void' ? <Btn variant="ghost" className="!h-8 !px-2.5 text-xs" onClick={() => setModal({ type: 'invoice', bill: b })}>{b.vendorInvoiceCount ? 'Add another' : 'Upload invoice'}</Btn> : null}
                             <Link to={`/admin/finance/documents?bill=${b._id}`} className="inline-flex h-8 items-center rounded-xl border border-brand-200 px-2.5 text-xs font-semibold text-brand-800">Files</Link>
@@ -221,7 +224,7 @@ export default function PayablesPage() {
                           {b.payments?.length ? (
                             <ul className="mt-1.5 space-y-0.5 text-xs text-stone-500">
                               {b.payments.map((p) => (
-                                <li key={p._id}>
+                                <li key={p._id} className={p.voidedAt ? 'line-through' : ''}>
                                   {fmtDate(p.date)} · {inr(p.amount)} · {p.method}{p.reference ? ` · ${p.reference}` : ''}
                                   {p.documentId ? <button type="button" className="ml-1 font-semibold text-brand-700 underline" onClick={() => openDocument(p.documentId).catch(() => null)}>voucher</button> : null}
                                 </li>
@@ -265,6 +268,12 @@ export default function PayablesPage() {
       {modal?.type === 'bill' ? <BillForm vendors={vendorsQ.data || []} accounts={accountsQ.data || []} onClose={() => setModal(null)} onSaved={done} /> : null}
       {modal?.type === 'invoice' ? <Upload billId={modal.bill._id} onClose={() => setModal(null)} onSaved={done} /> : null}
       {modal?.type === 'pay' ? <PayForm bill={modal.bill} onClose={() => setModal(null)} onSaved={done} /> : null}
+      {modal?.type === 'view' ? <BillView id={modal.bill._id} onClose={() => setModal(null)} onChanged={() => { billsQ.reload(); agingQ.reload(); }} /> : null}
+      {modal?.type === 'void' ? (
+        <ReasonDialog title={`Void ${modal.bill.billNumber}?`} confirm="Void bill" danger success="Bill voided." run={(reason) => accounting.voidBill(modal.bill._id, reason)} onClose={() => setModal(null)} onDone={done}>
+          <p className="text-sm text-stone-600">{modal.bill.vendorName} · {inr(modal.bill.total)}. Its ledger entry is reversed. The bill stays on record as void.</p>
+        </ReasonDialog>
+      ) : null}
       {modal?.type === 'vendor' ? <VendorForm vendor={modal.vendor} onClose={() => setModal(null)} onSaved={done} /> : null}
     </section>
   );
